@@ -128,52 +128,123 @@ function _extractHighwayCode(text) {
   if (!text) return null;
   const m = String(text).match(HIGHWAY_REF_RE);
   if (!m) return null;
-  return m[0].toUpperCase().replace(/[-\s]+/, '-');
+  return _normalizeHighwayCode(m[0]);
 }
 
-// Ordered list of the highways a route travels, in the order they're used —
-// e.g. ["BR-174", "RR-342", "RR-203", "BR-174"]. Only *consecutive*
-// duplicates are collapsed, so a route that leaves BR-174 and later rejoins
-// it correctly shows BR-174 twice (which is the normal shape here, since
-// these routes start and end on the same BR).
-function _highwaySequenceFromRoute(osrmRoute) {
+// "br 10" / "BR-0010" / "BR-010" -> "BR-010": sigla em maiúsculas, um hífen
+// e o número com 3 dígitos (padrão DNIT/estaduais). Sem isso, a BR vinda
+// da aba DADOS (só o número, ex. "10") e a do OSM ("BR-010") não batiam.
+function _normalizeHighwayCode(raw) {
+  const m = /^([A-Za-z]{2})[-\s]*0*(\d{1,4})$/.exec(String(raw).trim());
+  if (!m) return String(raw).toUpperCase().replace(/[-\s]+/, '-');
+  return `${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`;
+}
+
+// TODOS os códigos de rodovia de um passo do OSRM (ref + name), não só o
+// primeiro -- um trecho concorrente vem como "BR-101;BR-116", e pegar só o
+// primeiro fazia o trajeto "pular" de rodovia sem a rota ter mudado de via.
+function _stepHighwayCodes(step) {
+  const codes = [];
+  [step && step.ref, step && step.name].forEach(text => {
+    if (!text) return;
+    const matches = String(text).match(new RegExp(HIGHWAY_REF_RE.source, 'gi')) || [];
+    matches.forEach(m => {
+      const c = _normalizeHighwayCode(m);
+      if (!codes.includes(c)) codes.push(c);
+    });
+  });
+  return codes;
+}
+
+// BR de referência do trajeto = linha "BR" da aba DADOS (consulta DNIT
+// localizarkm no LD_INICIO_OAE, ver 16-medidas.js). Com mais de uma
+// estrutura carregada, usa a que fica mais perto do início da rota.
+// Devolve null enquanto a consulta ainda não voltou (ou falhou) -- nesse
+// caso o trajeto é montado sem forçar início/fim.
+function _routeTargetBrCode() {
+  if (typeof MEDIDAS_STRUCTURES === 'undefined') return null;
+  const ref = ROUTES.a.waypoints[0] || ROUTES.b.waypoints[0] || null;
+  let best = null, bestD = Infinity;
+  Object.values(MEDIDAS_STRUCTURES).forEach(s => {
+    const digits = String(s.dnitBr || '').replace(/\D/g, '');
+    if (!digits) return;
+    const ld = s.points && s.points.LD_INICIO_OAE;
+    const d = (ref && ld) ? _haversineKm(ref.lat, ref.lng, ld.lat, ld.lng) : 0;
+    if (d < bestD) { bestD = d; best = digits; }
+  });
+  return best ? _normalizeHighwayCode(`BR-${best}`) : null;
+}
+
+// Trechos com menos que isso numa rodovia são tratados como ruído de
+// cruzamento/rotatória/alça (o OSRM cria um passo de poucos metros quando
+// a rota "encosta" numa outra rodovia num entroncamento) e não entram no
+// trajeto. Trechos curtos sem código entre dois iguais também são
+// absorvidos (BR-174, rotatória sem nome, BR-174 -> só BR-174).
+const TRAJETO_MIN_RUN_KM = 0.5;
+
+// Monta a lista limpa de trechos rodoviários da rota, na ordem em que são
+// percorridos: [{ code, distKm, lat, lng }]. Regras:
+//  1. Cada passo do OSRM pode ter mais de um código (trecho concorrente);
+//     escolhe o que dá continuidade ao trecho anterior, senão a BR de
+//     referência, senão o que continua no passo seguinte.
+//  2. Passos sem código (ruas locais, alças) não quebram um trecho.
+//  3. Trechos < TRAJETO_MIN_RUN_KM são descartados (do menor para o
+//     maior), juntando vizinhos iguais que sobrarem.
+//  4. Com a BR de referência conhecida, o trajeto sempre começa e termina
+//     nela.
+function _highwayRunsFromRoute(osrmRoute, targetCode) {
   if (!osrmRoute || !osrmRoute.legs) return [];
-  const seq = [];
-  for (const leg of osrmRoute.legs) {
-    for (const step of (leg.steps || [])) {
-      // OSRM puts the highway designation in `ref` on some roads and only
-      // in `name` on others, so check both.
-      const code = _extractHighwayCode(step.ref) || _extractHighwayCode(step.name);
-      if (!code) continue;
-      if (seq.length === 0 || seq[seq.length - 1] !== code) seq.push(code);
-    }
-  }
-  return seq;
-}
+  const steps = [];
+  osrmRoute.legs.forEach(leg => (leg.steps || []).forEach(step => {
+    const loc = step.maneuver && step.maneuver.location; // [lng, lat]
+    steps.push({ codes: _stepHighwayCodes(step), distKm: (step.distance || 0) / 1000, loc });
+  }));
 
-// Same idea as _highwaySequenceFromRoute, but keeps the coordinate where
-// each highway starts (step.maneuver.location -- where the person actually
-// turns onto that road) instead of just the ref/name. This is what lets
-// the exported image place a "BR-174"/"RR-342"/... shield directly on the
-// route's OWN geometry, entirely from the same OSRM response the route
-// itself came from -- no Overpass, no DNIT, no external road dataset
-// needed at all. Whatever the route legitimately drives on, this finds;
-// a road with no ref/name in OSRM's data simply gets no shield, which is
-// the correct outcome (nothing to label).
-function _highwaySegmentsWithLocations(osrmRoute) {
-  const segs = [];
-  if (!osrmRoute || !osrmRoute.legs) return segs;
-  for (const leg of osrmRoute.legs) {
-    for (const step of (leg.steps || [])) {
-      const code = _extractHighwayCode(step.ref) || _extractHighwayCode(step.name);
-      const loc = step.maneuver && step.maneuver.location; // [lng, lat]
-      if (!code || !loc) continue;
-      if (!segs.length || segs[segs.length - 1].code !== code) {
-        segs.push({ code, lat: loc[1], lng: loc[0] });
-      }
+  let runs = [];
+  let prev = null;
+  steps.forEach((s, i) => {
+    if (!s.codes.length) return;
+    let code;
+    if (prev && s.codes.includes(prev)) code = prev;
+    else if (targetCode && s.codes.includes(targetCode)) code = targetCode;
+    else {
+      const next = steps.slice(i + 1).find(t => t.codes.length);
+      code = (next && s.codes.find(c => next.codes.includes(c))) || s.codes[0];
+    }
+    prev = code;
+    const last = runs[runs.length - 1];
+    if (last && last.code === code) last.distKm += s.distKm;
+    else runs.push({ code, distKm: s.distKm, lat: s.loc ? s.loc[1] : null, lng: s.loc ? s.loc[0] : null });
+  });
+
+  const mergeEqualNeighbours = list => list.reduce((out, r) => {
+    const last = out[out.length - 1];
+    if (last && last.code === r.code) last.distKm += r.distKm;
+    else out.push(Object.assign({}, r));
+    return out;
+  }, []);
+
+  for (;;) {
+    let idx = -1;
+    runs.forEach((r, i) => {
+      if (r.distKm < TRAJETO_MIN_RUN_KM && (idx < 0 || r.distKm < runs[idx].distKm)) idx = i;
+    });
+    if (idx < 0) break;
+    runs.splice(idx, 1);
+    runs = mergeEqualNeighbours(runs);
+  }
+
+  if (targetCode) {
+    const firstLoc = steps.find(s => s.loc);
+    const lastLoc = steps.slice().reverse().find(s => s.loc);
+    if (!runs.length || runs[0].code !== targetCode) {
+      runs.unshift({ code: targetCode, distKm: 0, lat: firstLoc ? firstLoc.loc[1] : null, lng: firstLoc ? firstLoc.loc[0] : null });
+    }
+    if (runs.length > 1 && runs[runs.length - 1].code !== targetCode) {
+      runs.push({ code: targetCode, distKm: 0, lat: lastLoc ? lastLoc.loc[1] : null, lng: lastLoc ? lastLoc.loc[0] : null });
     }
   }
-  return segs;
+  return runs;
 }
 
 // Fetches a route and returns both its total distance and the ordered
@@ -181,17 +252,37 @@ function _highwaySegmentsWithLocations(osrmRoute) {
 // exported description and the route-image shields alike -- same OSRM
 // call already used for the TRAJETO: field, just also keeping the
 // maneuver locations this time.
-async function _fetchRouteDescription(points) {
+//
+// opts.targetKm: distância da opção que está DESENHADA no mapa (a pessoa
+// pode ter escolhido "Opção 2" no seletor). Antes esta consulta sempre
+// usava a 1ª sugestão do OSRM, então o TRAJETO podia descrever uma rota
+// diferente da linha vermelha. Agora pede as alternativas também e usa a
+// de distância mais próxima da desenhada.
+// opts.targetBr: BR de referência (aba DADOS) -- ver _highwayRunsFromRoute.
+async function _fetchRouteDescription(points, opts = {}) {
   const coordStr = points.map(p => `${p.lng},${p.lat}`).join(';');
-  const url = `${OSRM_SERVICE_URL}/driving/${coordStr}?overview=false&steps=true`;
+  const alt = points.length === 2 ? '&alternatives=3' : '';
+  const url = `${OSRM_SERVICE_URL}/driving/${coordStr}?overview=false&steps=true${alt}`;
   const data = await _fetchJsonResilient(url);
-  const rt = data && data.routes && data.routes[0];
-  if (!rt) return null;
+  const routes = (data && data.routes) || [];
+  if (!routes.length) return null;
+  let rt = routes[0];
+  if (opts.targetKm > 0) {
+    rt = routes.reduce((best, r) =>
+      Math.abs(r.distance / 1000 - opts.targetKm) < Math.abs(best.distance / 1000 - opts.targetKm) ? r : best, routes[0]);
+  }
+  const runs = _highwayRunsFromRoute(rt, opts.targetBr || null);
   return {
     distanceKm: rt.distance / 1000,
-    highways: _highwaySequenceFromRoute(rt),
-    segments: _highwaySegmentsWithLocations(rt)
+    highways: runs.map(r => r.code),
+    segments: runs.filter(r => r.lat != null && r.lng != null).map(r => ({ code: r.code, lat: r.lat, lng: r.lng }))
   };
+}
+
+// Opções padrão de descrição para uma rota já desenhada (ver acima).
+function _routeDescriptionOpts(key) {
+  const r = ROUTES[key];
+  return { targetKm: r.distanceKm || 0, targetBr: _routeTargetBrCode() };
 }
 
 
@@ -434,6 +525,10 @@ function _applySelectedRoute(key) {
     _updateRouteSuffixDisplay(key);
   }
 
+  // Trocar de opção muda a linha desenhada -- o TRAJETO/DIFERENÇA precisa
+  // acompanhar (antes ficava descrevendo a opção anterior).
+  _scheduleRouteResultsUpdate();
+
   if (r.selectedRouteIdx !== 0) {
     r.previewLine = L.polyline(
       r.roadCoords.map(c => [c.lat, c.lng]),
@@ -596,6 +691,64 @@ const HIGHWAY_CROSSING_MAX_LENGTH_KM = 0.3; // a genuine crossing is brief; a lo
 
 const HIGHWAY_CROSSING_MIN_TIP_DIST_KM = 1; // um cruzamento colado bem no início/fim não força desvio nenhum -- o OSRM só devolve a mesma rota de sempre
 
+// Busca no OpenStreetMap (Overpass) as vias com número de rodovia federal
+// ou estadual (ref BR-xxx / UF-xxx) perto da Rota Original. Esta função era
+// chamada abaixo mas nunca tinha sido escrita -- a busca por interseção
+// sempre falhava em silêncio e o desvio automático caía direto no método
+// por deslocamento.
+//
+// Com `routeCoords`, consulta só um corredor em volta da própria rota
+// (around: sobre uma polilinha amostrada) em vez do retângulo inteiro --
+// num trajeto longo/diagonal o retângulo cobre milhares de km² à toa e o
+// Overpass estoura o tempo. O raio do corredor é folgado (a amostragem
+// "corta" as curvas); o filtro fino de 50 m fica com
+// _extractNearRouteSegments, no chamador. Sem coordenadas, usa o bbox
+// (EPSG:3857, mesmo formato de _computeMercatorBBoxForImage).
+// Devolve ways no formato do Overpass ({ tags, geometry: [{lat, lon}] });
+// lança erro se nenhum espelho responder (o chamador cai no fallback).
+const OVERPASS_ROAD_REF_TIMEOUT_MS = 25000;
+const OVERPASS_ROAD_REF_CORRIDOR_M = 600;
+const OVERPASS_ROAD_REF_MAX_SAMPLES = 150;
+
+async function _fetchRoadRefWaysInBBox(bbox, routeCoords) {
+  const refRe = `(BR|${BR_UF_CODES.join('|')})[- ]?0*[0-9]{2,4}`;
+  const roadClasses = '^(motorway|trunk|primary|secondary|tertiary|unclassified)$';
+
+  let area;
+  if (routeCoords && routeCoords.length >= 2) {
+    const pts = _sampleRoutePoints(routeCoords, OVERPASS_ROAD_REF_MAX_SAMPLES);
+    area = `(around:${OVERPASS_ROAD_REF_CORRIDOR_M},${pts.map(p => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join(',')})`;
+  } else {
+    const s = _mercatorYToLat(bbox.ymin), n = _mercatorYToLat(bbox.ymax);
+    const w = _mercatorXToLng(bbox.xmin), e = _mercatorXToLng(bbox.xmax);
+    area = `(${s.toFixed(5)},${w.toFixed(5)},${n.toFixed(5)},${e.toFixed(5)})`;
+  }
+  const query = `[out:json][timeout:20];way["highway"~"${roadClasses}"]["ref"~"${refRe}",i]${area};out tags geom;`;
+
+  // POST: a lista de coordenadas do corredor deixa a URL longa demais
+  // para um GET em alguns espelhos.
+  for (const endpoint of OVERPASS_ROAD_LABEL_ENDPOINTS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), OVERPASS_ROAD_REF_TIMEOUT_MS);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        body: 'data=' + encodeURIComponent(query),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return (data.elements || []).filter(el => el.type === 'way' && el.geometry && el.geometry.length >= 2);
+    } catch (err) {
+      console.warn(`Overpass (rodovias perto da rota) falhou em ${endpoint}:`, err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('Todos os espelhos do Overpass falharam');
+}
+
 async function _findHighwayIntersections(greenCoords, greenRefs) {
   const bounds = L.latLngBounds(greenCoords.map(c => [c.lat, c.lng])).pad(0.05);
   const bbox = {
@@ -604,7 +757,7 @@ async function _findHighwayIntersections(greenCoords, greenRefs) {
     ymin: _lngLatToMercatorXY(0, bounds.getSouth()).y,
     ymax: _lngLatToMercatorXY(0, bounds.getNorth()).y
   };
-  const ways = await _fetchRoadRefWaysInBBox(bbox);
+  const ways = await _fetchRoadRefWaysInBBox(bbox, greenCoords);
 
   const grid = _buildRouteProximityGrid(greenCoords);
   const crossings = [];
@@ -2065,8 +2218,8 @@ async function _buildRouteImageFile(ready) {
   // externa de malha viária. Um trecho sem ref/nome no OSRM simplesmente
   // não ganha tarja, o que é o resultado correto (nada pra rotular ali).
   const [descA, descB] = await Promise.all([
-    (ROUTES.a.waypoints && ROUTES.a.waypoints.length >= 2) ? _fetchRouteDescription(ROUTES.a.waypoints) : Promise.resolve(null),
-    (ROUTES.b.waypoints && ROUTES.b.waypoints.length >= 2) ? _fetchRouteDescription(ROUTES.b.waypoints) : Promise.resolve(null)
+    (ROUTES.a.waypoints && ROUTES.a.waypoints.length >= 2) ? _fetchRouteDescription(ROUTES.a.waypoints, _routeDescriptionOpts('a')) : Promise.resolve(null),
+    (ROUTES.b.waypoints && ROUTES.b.waypoints.length >= 2) ? _fetchRouteDescription(ROUTES.b.waypoints, _routeDescriptionOpts('b')) : Promise.resolve(null)
   ]);
   const roadSegments = [
     ...((descA && descA.segments) || []),
@@ -2421,8 +2574,8 @@ async function _updateRouteResults() {
   if (haveA && haveB) diffEl.textContent = '…';
 
   const [descA, descB] = await Promise.all([
-    haveA ? _fetchRouteDescription(a.waypoints) : Promise.resolve(null),
-    haveB ? _fetchRouteDescription(b.waypoints) : Promise.resolve(null)
+    haveA ? _fetchRouteDescription(a.waypoints, _routeDescriptionOpts('a')) : Promise.resolve(null),
+    haveB ? _fetchRouteDescription(b.waypoints, _routeDescriptionOpts('b')) : Promise.resolve(null)
   ]);
 
   if (seq !== _routeResultsSeq) return; // resultado obsoleto, já há consulta mais nova
@@ -2430,6 +2583,10 @@ async function _updateRouteResults() {
   trajetoEl.textContent = haveA
     ? ((descA && descA.highways.length) ? descA.highways.join('; ') : '—')
     : '—';
+  const targetBr = _routeTargetBrCode();
+  trajetoEl.title = targetBr
+    ? `Início e fim forçados na ${targetBr} (linha BR da aba DADOS)`
+    : 'BR da aba DADOS ainda não disponível — solte o KML da OAE para fixar início/fim do trajeto';
 
   const kmA = descA ? descA.distanceKm : (haveA ? a.distanceKm : null);
   const kmB = descB ? descB.distanceKm : (haveB ? b.distanceKm : null);

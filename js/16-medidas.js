@@ -382,6 +382,9 @@ async function _startMedidasLdInicioLookups(s) {
       s.dnitSnvVersao = 'erro na consulta';
     }
     _renderMedidasList();
+    // O TRAJETO da aba Rotas começa/termina na BR desta linha -- se a rota
+    // já foi desenhada antes da consulta voltar, recalcula agora.
+    if (typeof _scheduleRouteResultsUpdate === 'function') _scheduleRouteResultsUpdate();
     // Only makes sense once we know which BR the structure is on.
     _startMedidasCidadesLookup(s);
   })();

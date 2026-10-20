@@ -414,6 +414,73 @@ function _updateRouteSuffixDisplay(key) {
   if (el) el.textContent = `_${ROUTES[key].distanceKm.toFixed(1)}KM`;
 }
 
+// ─── CORREÇÃO: ARRASTAR A LINHA PARA CRIAR/MOVER UMA PARADA ────────────────────
+// Ao arrastar a linha da rota, o Leaflet Routing Machine cria a nova parada
+// e faz o marcador "seguir" o mouse escutando 'mousemove'/'mouseup' do MAPA.
+// Só que o marcador nasce exatamente embaixo do cursor e marcadores do
+// Leaflet têm bubblingMouseEvents:false -- enquanto o cursor está em cima do
+// ícone, o mapa não recebe esses eventos. Efeitos vistos:
+//   · o marcador "trava" e só pula quando o cursor escapa do ícone;
+//   · o 'mouseup' (soltar) se perde, o arrasto nunca termina e o ponto
+//     continua seguindo o mouse depois de solto -- indo parar longe da obra,
+//     com o arrasto do mapa ainda desativado.
+// Aqui substituímos só esse caminho (trackMouseMove) por listeners no
+// document, que recebem todos os movimentos/soltar independentemente do
+// elemento sob o cursor, e desligamos o hit-test do ícone durante o arrasto.
+// map.mouseEventToLatLng já considera a rotação do leaflet-rotate.
+function _patchNewWaypointDrag(control) {
+  const plan = control && control.getPlan && control.getPlan();
+  if (!plan || plan._ngDragPatched) return;
+  plan._ngDragPatched = true;
+  const origHook = plan._hookWaypointEvents;
+
+  plan._hookWaypointEvents = function(m, i, trackMouseMove) {
+    if (!trackMouseMove) return origHook.call(this, m, i, trackMouseMove);
+    const lmap = this._map;
+    if (!lmap || !m) return;
+
+    const icon = m._icon;
+    if (icon) icon.style.pointerEvents = 'none';
+    const dragWasEnabled = lmap.dragging.enabled();
+    if (dragWasEnabled) lmap.dragging.disable();
+
+    const toLatLng = ev => {
+      const t = (ev.touches && ev.touches[0]) || (ev.changedTouches && ev.changedTouches[0]) || ev;
+      return lmap.mouseEventToLatLng(t);
+    };
+
+    const move = ev => {
+      const ll = toLatLng(ev);
+      m.setLatLng(ll);
+      this._waypoints[i].latLng = ll;
+      this.fire('waypointdrag', { index: i, latlng: ll });
+      if (ev.cancelable) ev.preventDefault();
+    };
+    const up = ev => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      document.removeEventListener('touchmove', move);
+      document.removeEventListener('touchend', up);
+      window.removeEventListener('blur', up);
+      if (icon) icon.style.pointerEvents = '';
+      if (dragWasEnabled) lmap.dragging.enable();
+      const ll = m.getLatLng();
+      this._waypoints[i].latLng = ll;
+      this._waypoints[i].name = '';
+      this.fire('waypointdragend', { index: i, latlng: ll });
+      this._fireChanged();
+    };
+
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+    document.addEventListener('touchmove', move, { passive: false });
+    document.addEventListener('touchend', up);
+    // Soltar o botão fora da janela (ou trocar de janela) também encerra.
+    window.addEventListener('blur', up);
+    this.fire('waypointdragstart', { index: i, latlng: this._waypoints[i].latLng });
+  };
+}
+
 // ─── BUILD / REBUILD THE ROUTING LINE ──────────────────────────────────────────
 function _rebuildRouteControl(key) {
   const r = ROUTES[key];
@@ -461,6 +528,8 @@ function _rebuildRouteControl(key) {
       })
     })
   }).addTo(map);
+
+  _patchNewWaypointDrag(r.control);
 
   r.control.on('waypointschanged', e => {
     r.waypoints = e.waypoints

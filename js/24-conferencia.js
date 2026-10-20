@@ -4,7 +4,7 @@
 // "01_CADASTRAL" folder) against the fixed set of subfolders/files a
 // complete OAE cadastral package must have, and reports what's missing.
 // Also checks each photo in 02_FOTOS_SUPERIORES/03_FOTOS_INFERIORES for
-// resolution (>=12MP), file size (<29MB) and GPS metadata (via exifr,
+// resolution (>=12MP), file size (até 25MB) and GPS metadata (via exifr,
 // already loaded for the Fotos tab -- see _checkPhotosQuality).
 //
 // Folder reading uses the plain <input type="file" webkitdirectory> input
@@ -210,9 +210,9 @@
   // ─── PHOTO QUALITY (resolution / file size / GPS) ──────────────────────
   // Reads each photo's actual pixel dimensions and its EXIF/XMP GPS tags
   // (reusing exifr, already loaded for the Fotos tab) to flag anything
-  // under 12 MP, at or over 29 MB, or missing GPS coordinates.
+  // under 12 MP, over 25 MB, or missing GPS coordinates.
   const CONF_MIN_MEGAPIXELS = 12;
-  const CONF_MAX_FILE_MB = 29;
+  const CONF_MAX_FILE_MB = 25;
 
   function _isImageFile(f) {
     return /\.(jpe?g|png|tiff?|heic|heif)$/i.test(f.name);
@@ -257,13 +257,13 @@
       const problems = [];
       if (mp == null) problems.push('não foi possível ler a resolução');
       else if (mp < CONF_MIN_MEGAPIXELS) problems.push(`resolução baixa (${mp.toFixed(1)} MP, esperado ao menos ${CONF_MIN_MEGAPIXELS} MP)`);
-      if (sizeMB >= CONF_MAX_FILE_MB) problems.push(`arquivo grande (${sizeMB.toFixed(1)} MB, esperado menos de ${CONF_MAX_FILE_MB} MB)`);
+      if (sizeMB > CONF_MAX_FILE_MB) problems.push(`arquivo grande (${sizeMB.toFixed(1)} MB, esperado até ${CONF_MAX_FILE_MB} MB)`);
       if (!hasGps) problems.push('sem coordenadas GPS nos metadados');
       return { name: f.name, problems };
     });
     const withProblems = results.filter(r => r && r.problems.length);
     if (!withProblems.length) {
-      return { status: 'ok', label: `Qualidade das fotos — OK (${photoFiles.length} foto(s): ≥${CONF_MIN_MEGAPIXELS} MP, <${CONF_MAX_FILE_MB} MB, com GPS)` };
+      return { status: 'ok', label: `Qualidade das fotos — OK (${photoFiles.length} foto(s): ≥${CONF_MIN_MEGAPIXELS} MP, ≤${CONF_MAX_FILE_MB} MB, com GPS)` };
     }
     const detailList = withProblems.map(r => `${r.name} (${r.problems.join('; ')})`).join(' | ');
     return { status: 'fail', label: `Qualidade das fotos — ${withProblems.length} de ${photoFiles.length} com problema(s): ${detailList}` };
@@ -327,7 +327,7 @@
     }
 
     // 02_FOTOS_SUPERIORES / 03_FOTOS_INFERIORES -- numeração sequencial +
-    // qualidade (resolução ≥12MP, tamanho <29MB, GPS nos metadados).
+    // qualidade (resolução ≥12MP, tamanho até 25MB, GPS nos metadados).
     async function _evalFotosFolder(title, node, seqOpts) {
       if (!node) return { title, status: 'fail', detail: 'Pasta não encontrada.' };
       const seq = _checkSequentialPhotos(node, seqOpts);

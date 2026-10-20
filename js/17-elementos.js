@@ -636,22 +636,39 @@ const ELEMENTOS_CODE_CATALOG_CSV = `Código;Nome;Categoria
     // para todo elemento. Só cai para o ID da própria planilha quando o
     // nome não está no catálogo (tipo fora do padrão) ou os dois lados
     // têm o mesmo código.
+    // CORREÇÃO: a ordem agora segue o ID mostrado no card (crescente,
+    // numérico). Antes o código do catálogo (achado pelo NOME) vinha
+    // primeiro, e só depois o ID -- então quando o ID da planilha diferia do
+    // código do catálogo, ou o nome não estava no catálogo (ia todo pro fim),
+    // os cards saíam fora da sequência de IDs. O código do catálogo continua
+    // sendo usado, mas só para posicionar elementos SEM ID preenchido.
     groups.sort(function(a,b){
-      var ca = catalogCode(a.nome), cb = catalogCode(b.nome);
-      if (ca != null && cb != null && ca !== cb) return ca - cb;
-      if (ca != null && cb == null) return -1;
-      if (ca == null && cb != null) return 1;
+      var ka = groupSortKey(a), kb = groupSortKey(b);
+      if (ka != null && kb != null && ka !== kb) return ka - kb;
+      if (ka != null && kb == null) return -1;
+      if (ka == null && kb != null) return 1;
       if (a.id && b.id){
-        var c = a.id.localeCompare(b.id, 'pt-BR', {numeric:true});
+        var c = String(a.id).localeCompare(String(b.id), 'pt-BR', {numeric:true});
         if (c !== 0) return c;
-      } else if (a.id && !b.id){
-        return -1;
-      } else if (!a.id && b.id){
-        return 1;
       }
       return a.nome.localeCompare(b.nome, 'pt-BR');
     });
     return groups;
+  }
+
+  // Chave numérica de ordenação de um grupo: o ID da planilha (aceita
+  // "3302", " 3302 ", "3302.0", "3.302" etc.); sem ID numérico, cai para o
+  // código oficial do catálogo SGE pelo nome do tipo.
+  function groupSortKey(g){
+    var raw = String(g.id == null ? '' : g.id).trim();
+    if (raw){
+      var digits = raw.replace(/\s/g, '');
+      // "3.302" / "3,302" (separador de milhar) -> 3302; "3302.0" -> 3302
+      if (/^\d{1,3}([.,]\d{3})+$/.test(digits)) digits = digits.replace(/[.,]/g, '');
+      var n = parseFloat(digits.replace(',', '.'));
+      if (!isNaN(n)) return n;
+    }
+    return catalogCode(g.nome);
   }
 
   // ---------- hierarquia: tramo -> categoria -> grupos ----------

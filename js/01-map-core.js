@@ -95,6 +95,11 @@ function _onMapPointerDownCapture(e) {
   if (e.target.closest &&
       e.target.closest('.leaflet-popup, .leaflet-control, .map-search-bar, input, textarea, select, button')) return;
 
+  // Paradas das rotas (marcadores arrastáveis): perto da obra elas ficam
+  // coladas nas fotos, e sequestrar o mousedown aqui impedia o arrasto de
+  // começar (ou abria o popup da foto no lugar).
+  if (e.target.closest && e.target.closest('.leaflet-marker-draggable')) return;
+
   const pt = _clientToContainerPoint(e);
   const id = _findNearestMarkerId(pt, 26);
   if (!id) return; // longe de qualquer marcador -- deixa o mapa agir normalmente

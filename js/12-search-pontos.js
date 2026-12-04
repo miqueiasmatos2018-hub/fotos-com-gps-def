@@ -122,7 +122,7 @@ window.togglePontoPicking = function() {
     document.removeEventListener('keydown', _pontoPickingKeyHandler);
     _pontoPickingHandler = null;
     map.getContainer().style.cursor = '';
-    if (btn)    { btn.classList.remove('active'); btn.textContent = '📌 Clicar no mapa'; }
+    if (btn)    { btn.classList.remove('active'); btn.textContent = 'Novo ponto'; }
     if (banner) banner.classList.remove('show');
     return;
   }
@@ -135,10 +135,11 @@ window.togglePontoPicking = function() {
     if (typeof _renderMedidasList === 'function') _renderMedidasList();
   }
 
+  if (typeof window.cancelOaePicking === 'function') window.cancelOaePicking();
   // Start picking
-  if (btn)    { btn.classList.add('active'); btn.textContent = '✕ Cancelar'; }
+  if (btn)    { btn.classList.add('active'); btn.textContent = 'Cancelar'; }
   if (banner) {
-    banner.textContent = '📌 Clique no mapa para criar um ponto · ESC para cancelar';
+    banner.textContent = 'Clique no mapa para criar um ponto · ESC para cancelar';
     banner.classList.add('show');
   }
   map.getContainer().style.cursor = 'crosshair';
@@ -170,14 +171,20 @@ function removeCustomMarker(idx) {
   }
   window._removeCustomMarker = removeCustomMarker;
 
-  function criarPonto(lat, lng, customName) {
+  // opts.silent: não centraliza, não abre o popup nem mostra aviso (usado
+  // ao criar os 4 pontos de uma OAE de uma vez -- 26-oae-builder.js).
+  // opts.label: texto curto no marcador no lugar das coordenadas.
+  // opts.group: nome do grupo (OAE) para a exportação em KML.
+  function criarPonto(lat, lng, customName, opts) {
+    opts = opts || {};
     const idx  = _customMarkers.length;
     const name = customName || `Ponto ${idx + 1}`;
+    const tag  = opts.label ? escapeHtml(opts.label) : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 
     const marker = L.marker([lat, lng], {
       icon: L.divIcon({
         className: '',
-        html: `<div style="background:var(--accent);color:#000;font-family:var(--mono);font-size:8px;font-weight:600;padding:3px 7px;border-radius:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.5);border:1px solid rgba(0,0,0,0.2);letter-spacing:0.5px;">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>`,
+        html: `<div style="background:var(--accent);color:var(--on-accent);font-family:var(--body);font-size:11px;font-weight:600;padding:3px 8px;border-radius:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.4);border:1px solid rgba(0,0,0,0.15);">${tag}</div>`,
         iconAnchor: [60, 12],
         popupAnchor: [0, -16]
       })
@@ -189,10 +196,12 @@ function removeCustomMarker(idx) {
         <div class="popup-row">Lat <span>${lat.toFixed(8)}</span></div>
         <div class="popup-row">Lng <span>${lng.toFixed(8)}</span></div>
         <button class="popup-save-btn" style="margin-top:8px;background:#f44336;"
-          onclick="window._removeCustomMarker(${idx})">🗑 REMOVER</button>
+          onclick="window._removeCustomMarker(${idx})">Remover</button>
       </div>
     `);
 
+    marker._pontoName = name;
+    marker._pontoGroup = opts.group || null;
     _customMarkers.push(marker);
 
     // Add to pontos tab
@@ -204,7 +213,7 @@ function removeCustomMarker(idx) {
       item.className = 'ponto-item';
       item.dataset.idx = idx;
       item.innerHTML = `
-        <span class="ponto-icon">📌</span>
+        <span class="ponto-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg></span>
         <div class="ponto-info">
           <span class="ponto-name" contenteditable="true" spellcheck="false" title="Clique para renomear">${escapeHtml(name)}</span>
           <div class="ponto-coords">${lat.toFixed(6)}, ${lng.toFixed(6)}</div>
@@ -221,6 +230,7 @@ function removeCustomMarker(idx) {
       nameEl.addEventListener('blur', () => {
         const newName = nameEl.textContent.trim() || name;
         nameEl.textContent = newName;
+        marker._pontoName = newName;
         // Update popup content
         marker.setPopupContent(`
           <div class="popup-content" style="min-width:180px">
@@ -228,7 +238,7 @@ function removeCustomMarker(idx) {
             <div class="popup-row">Lat <span>${lat.toFixed(8)}</span></div>
             <div class="popup-row">Lng <span>${lng.toFixed(8)}</span></div>
             <button class="popup-save-btn" style="margin-top:8px;background:#f44336;"
-              onclick="window._removeCustomMarker(${idx})">🗑 REMOVER</button>
+              onclick="window._removeCustomMarker(${idx})">Remover</button>
           </div>
         `);
       });
@@ -253,17 +263,27 @@ function removeCustomMarker(idx) {
       pontosList.appendChild(item);
     }
 
+    if (opts.silent) return marker;
     // Só aproxima quando o ponto ficou fora da vista: criando vários pontos
     // seguidos, o recentro a cada clique fazia o mapa "pular" o tempo todo.
     if (!map.getBounds().contains([lat, lng])) {
       map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
     }
     marker.openPopup();
-    showToast(`📌 Ponto criado — <span class="accent">${lat.toFixed(5)}, ${lng.toFixed(5)}</span>`);
+    showToast(`Ponto criado — <span class="accent">${lat.toFixed(5)}, ${lng.toFixed(5)}</span>`);
     results.style.display = 'none';
     input.value = '';
     clearBtn.style.display = 'none';
+    return marker;
   }
+  window.criarPontoCustom = criarPonto;
+  // Pontos criados pela pessoa (os removidos ficam de fora), para exportar.
+  window.getCustomPontos = function() {
+    return _customMarkers.filter(Boolean).map(m => {
+      const ll = m.getLatLng();
+      return { name: m._pontoName, lat: ll.lat, lng: ll.lng, group: m._pontoGroup };
+    });
+  };
 
   function search(q) {
     q = q.trim();

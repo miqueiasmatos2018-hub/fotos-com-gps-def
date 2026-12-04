@@ -94,7 +94,7 @@
     window._measureActive = true;
     clearMeasure();
     measureBtn.classList.add('active');
-    measureBtn.textContent = '✕ PARAR';
+    measureBtn.textContent = 'Parar';
     banner.classList.add('show');
     map.getContainer().style.cursor = 'crosshair';
     map.on('click', onMapClick);
@@ -105,7 +105,7 @@
     _measuring = false;
     window._measureActive = false;
     measureBtn.classList.remove('active');
-    measureBtn.textContent = '📏 MEDIR';
+    measureBtn.textContent = 'Medir';
     banner.classList.remove('show');
     map.getContainer().style.cursor = '';
     map.off('click', onMapClick);

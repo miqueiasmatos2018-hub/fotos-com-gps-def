@@ -7,12 +7,14 @@
 <link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Cinzel:wght@700;900&family=Cormorant+Garamond:wght@300;400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"/>
-<link rel="stylesheet" href="styles.css?v=48">
+<link rel="stylesheet" href="styles.css?v=50">
+<link rel="stylesheet" href="theme.css?v=50">
+<script src="js/00-ui-prefs.js?v=50"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
 <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js" defer></script>
@@ -64,18 +66,36 @@
       </svg>
     </div>
   </div>
-  <nav class="top-tabs" id="topTabs">
-    <button class="top-tab-btn active" id="tabPhotos" onclick="switchTab('photos')"><span class="top-tab-icon">📷</span>Fotos</button>
-    <button class="top-tab-btn" id="tabPontos" onclick="switchTab('pontos')"><span class="top-tab-icon">📌</span>Pontos</button>
-    <button class="top-tab-btn" id="tabRotas" onclick="switchTab('rotas')"><span class="top-tab-icon">🛣</span>Rotas</button>
-    <button class="top-tab-btn" id="tabMedidas" onclick="switchTab('medidas')"><span class="top-tab-icon">📏</span>Dados</button>
-    <button class="top-tab-btn" id="tabElementos" onclick="switchTab('elementos')"><span class="top-tab-icon">🧱</span>Elementos</button>
-    <button class="top-tab-btn" id="tabNomes" onclick="switchTab('nomes')"><span class="top-tab-icon">🏷</span>Nomes</button>
-    <button class="top-tab-btn" id="tabGpx" onclick="switchTab('gpx')"><span class="top-tab-icon">🛰</span>GPX</button>
-    <button class="top-tab-btn" id="tabInspecoes" onclick="switchTab('inspecoes')"><span class="top-tab-icon">👷</span>Inspeções</button>
-    <button class="top-tab-btn" id="tabConferencia" onclick="switchTab('conferencia')"><span class="top-tab-icon">✅</span>Conferência</button>
+  <nav class="top-tabs" id="topTabs" aria-label="Módulos">
+    <div class="tab-group"><span class="tab-group-label">Campo</span>
+      <button class="top-tab-btn active" id="tabPhotos" onclick="switchTab('photos')" title="Fotos"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span class="top-tab-label">Fotos</span></button>
+      <button class="top-tab-btn" id="tabPontos" onclick="switchTab('pontos')" title="Pontos"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg><span class="top-tab-label">Pontos</span></button>
+      <button class="top-tab-btn" id="tabGpx" onclick="switchTab('gpx')" title="GPX"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18c4-1 3-6 8-6s5-5 8-6"/><circle cx="4" cy="18" r="2"/><circle cx="20" cy="6" r="2"/></svg><span class="top-tab-label">GPX</span></button>
+    </div>
+    <div class="tab-group"><span class="tab-group-label">Análise</span>
+      <button class="top-tab-btn" id="tabMedidas" onclick="switchTab('medidas')" title="Dados"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17 17 3l4 4L7 21H3z"/><path d="m13 7 2 2M10 10l2 2M7 13l2 2"/></svg><span class="top-tab-label">Dados</span></button>
+      <button class="top-tab-btn" id="tabRotas" onclick="switchTab('rotas')" title="Rotas"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V4M5 5h12l-2 4 2 4H5"/></svg><span class="top-tab-label">Rotas</span></button>
+      <button class="top-tab-btn" id="tabElementos" onclick="switchTab('elementos')" title="Elementos"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="8" height="6" rx="1"/><rect x="13" y="14" width="8" height="6" rx="1"/></svg><span class="top-tab-label">Elementos</span></button>
+    </div>
+    <div class="tab-group"><span class="tab-group-label">Gestão</span>
+      <button class="top-tab-btn" id="tabNomes" onclick="switchTab('nomes')" title="Nomes"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg><span class="top-tab-label">Nomes</span></button>
+      <button class="top-tab-btn" id="tabInspecoes" onclick="switchTab('inspecoes')" title="Inspeções"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.9.7 3 2.4 3.5 5.2"/></svg><span class="top-tab-label">Inspeções</span></button>
+      <button class="top-tab-btn" id="tabConferencia" onclick="switchTab('conferencia')" title="Conferência"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 12 2 2 4-4"/></svg><span class="top-tab-label">Conferência</span></button>
+    </div>
   </nav>
   <div class="header-right">
+    <div class="ui-prefs" role="group" aria-label="Aparência">
+      <button class="ui-pref-btn" id="themeToggle" type="button" onclick="toggleTheme()" title="Alternar modo claro / escuro" aria-label="Alternar modo claro / escuro">
+        <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+        <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <span class="ui-pref-label">Tema</span>
+      </button>
+      <button class="ui-pref-btn" id="navToggle" type="button" onclick="toggleNavPosition()" title="Mover abas para a lateral / para o topo" aria-label="Mover abas para a lateral / para o topo">
+        <svg class="ico-side" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16"/></svg>
+        <svg class="ico-top" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+        <span class="ui-pref-label">Abas</span>
+      </button>
+    </div>
     <div class="header-tab-anim" id="headerTabAnim" aria-hidden="true">
       <div class="tab-anim tab-anim-photos active">
         <svg viewBox="0 0 40 30">
@@ -192,9 +212,9 @@
     <div class="upload-zone" id="uploadZone">
       <input type="file" id="fileInput" accept="image/*" multiple style="display:none">
     </div>
-    <div class="date-timeline-header">DATAS</div>
+    <div class="date-timeline-header">Datas</div>
     <div class="date-timeline" id="dateTimeline">
-      <div class="date-timeline-empty">NENHUMA FOTO ADICIONADA</div>
+      <div class="date-timeline-empty">Nenhuma foto adicionada</div>
     </div>
 
     <div class="progress-bar">
@@ -204,38 +224,38 @@
     <div class="stats-bar">
       <div class="stat">
         <span class="stat-val" id="statTotal">0</span>
-        FOTOS
+        fotos
       </div>
       <div class="stat">
         <span class="stat-val accent" id="statGPS">0</span>
-        COM GPS
+        com GPS
       </div>
       <div class="stat">
         <span class="stat-val" id="statNoGPS">0</span>
-        SEM GPS
+        sem GPS
       </div>
     </div>
 
     <div class="tab-content active" id="tabContentPhotos">
       <div class="sort-bar" id="sortBar">
-        <span class="sort-label">ORDENAR</span>
-        <button class="sort-btn" id="sortBtnDate" onclick="setSort('date','desc')" title="Data mais recente primeiro">DATA ↓</button>
-        <button class="sort-btn" id="sortBtnDateAsc" onclick="setSort('date','asc')" title="Data mais antiga primeiro">DATA ↑</button>
-        <button class="sort-btn active" id="sortBtnNameAsc" onclick="setSort('name','asc')" title="Nome A→Z">NOME ↑</button>
-        <button class="sort-btn" id="sortBtnNameDesc" onclick="setSort('name','desc')" title="Nome Z→A">NOME ↓</button>
+        <span class="sort-label">Ordenar</span>
+        <button class="sort-btn" id="sortBtnDate" onclick="setSort('date','desc')" title="Data mais recente primeiro">Data ↓</button>
+        <button class="sort-btn" id="sortBtnDateAsc" onclick="setSort('date','asc')" title="Data mais antiga primeiro">Data ↑</button>
+        <button class="sort-btn active" id="sortBtnNameAsc" onclick="setSort('name','asc')" title="Nome A→Z">Nome ↑</button>
+        <button class="sort-btn" id="sortBtnNameDesc" onclick="setSort('name','desc')" title="Nome Z→A">Nome ↓</button>
       </div>
       <div class="dot-legend">
         <div class="dot-legend-item">
           <div class="dot-legend-dot gps"></div>
-          <span class="dot-legend-label">COM GPS</span>
+          <span class="dot-legend-label">Com GPS</span>
         </div>
         <div class="dot-legend-item">
           <div class="dot-legend-dot no-gps"></div>
-          <span class="dot-legend-label">SEM GPS</span>
+          <span class="dot-legend-label">Sem GPS</span>
         </div>
         <div class="dot-legend-item">
           <div class="dot-legend-dot dup-gps"></div>
-          <span class="dot-legend-label">GPS DUPLO</span>
+          <span class="dot-legend-label">GPS duplo</span>
         </div>
         <div class="dot-legend-item">
           <div class="dot-legend-dot mp-ok"></div>
@@ -250,7 +270,7 @@
 
       <div class="meta-bulk-bar" id="fsupBar">
         <button class="meta-bulk-toggle" id="fsupToggle" onclick="toggleFsupPanel()">
-          <span class="bulk-chevron">▶</span> 🧭 RENOMEAR FOTOS SUPERIORES
+          <span class="bulk-chevron">▶</span> Renomear fotos superiores
         </button>
         <div class="meta-bulk-fields" id="fsupFields">
           <div style="padding:0 16px;">
@@ -277,7 +297,7 @@
 
       <div class="meta-bulk-bar">
         <button class="meta-bulk-toggle" id="metaBulkToggle" onclick="toggleBulkEdit()">
-          <span class="bulk-chevron">▶</span> ✏ EDITAR TODAS AS FOTOS (EXIF)
+          <span class="bulk-chevron">▶</span> Editar todas as fotos (EXIF)
         </button>
         <div class="meta-bulk-fields" id="metaBulkFields">
           <div class="meta-bulk-field-row"><span class="meta-bulk-field-key">Marca da Câmera</span><input class="meta-bulk-input" id="bulk_Make" placeholder="deixe vazio para pular"></div>
@@ -289,16 +309,16 @@
           <div class="meta-bulk-field-row"><span class="meta-bulk-field-key">Software</span><input class="meta-bulk-input" id="bulk_Software" placeholder="deixe vazio para pular"></div>
           <div class="meta-bulk-field-row"><span class="meta-bulk-field-key">GPS Lat</span><input class="meta-bulk-input" id="bulk_lat" placeholder="deixe vazio para pular" type="number" step="any"></div>
           <div class="meta-bulk-field-row"><span class="meta-bulk-field-key">GPS Lng</span><input class="meta-bulk-input" id="bulk_lng" placeholder="deixe vazio para pular" type="number" step="any"></div>
-          <button class="meta-bulk-apply" onclick="applyBulkEdit()">⬇ APLICAR PARA TODAS AS FOTOS</button>
+          <button class="meta-bulk-apply" onclick="applyBulkEdit()">Aplicar para todas as fotos</button>
         </div>
       </div>
 
       <div class="detail-panel" id="detailPanel" style="display:none">
         <div class="detail-header" id="detailHeader" onclick="toggleDetailCollapse(event)">
           <span style="font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;display:flex;align-items:center;gap:8px;">
-            <span class="detail-chevron" id="detailChevron">▶</span> EDITAR FOTO <span class="meta-saved-dot" id="metaSavedDot"></span>
+            <span class="detail-chevron" id="detailChevron">▶</span> Editar foto <span class="meta-saved-dot" id="metaSavedDot"></span>
           </span>
-          <button class="btn-edit-meta" id="editMetaBtn" onclick="event.stopPropagation();toggleMetaEdit()">✎ EDITAR</button>
+          <button class="btn-edit-meta" id="editMetaBtn" onclick="event.stopPropagation();toggleMetaEdit()">Editar</button>
         </div>
         <div class="detail-rows" id="detailRows"></div>
       </div>
@@ -306,12 +326,45 @@
 
     <div class="tab-content" id="tabContentPontos">
       <div class="pontos-toolbar">
-        <button class="btn-add-ponto" id="btnAddPonto" onclick="togglePontoPicking()">📌 Clicar no mapa</button>
+        <button class="btn-add-ponto" id="btnAddPonto" onclick="togglePontoPicking()" title="Clicar no mapa para criar um ponto">Novo ponto</button>
+        <button class="btn-add-ponto" id="btnCriarOae" onclick="toggleOaeBuilder()" title="Marcar o LE início no mapa e gerar os outros pontos pelas dimensões da obra">Criar OAE</button>
+        <button class="btn-add-ponto btn-ponto-ghost" id="btnExportPontosKml" onclick="exportPontosKml()" title="Baixar os pontos criados em KML">Exportar KML</button>
       </div>
+
+      <form class="oae-builder" id="oaeBuilder" hidden onsubmit="event.preventDefault(); addOaePoints();">
+        <div class="oae-builder-head">
+          <strong>Nova OAE</strong>
+          <button type="button" class="oae-close" onclick="closeOaeBuilder()" aria-label="Fechar">✕</button>
+        </div>
+        <p class="oae-status" id="oaeStatus" role="status">Clique no mapa para marcar o LE início.</p>
+        <label class="oae-field oae-field-wide">Código / nome da OAE
+          <input type="text" id="oaeNome" placeholder="ex.: 030324 (opcional)" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="oae-grid">
+          <label class="oae-field">Comprimento (m)<input type="number" id="oaeComprimento" value="40" min="0.1" step="0.01" inputmode="decimal"></label>
+          <label class="oae-field">Largura (m)<input type="number" id="oaeLargura" value="12" min="0.1" step="0.01" inputmode="decimal"></label>
+          <label class="oae-field">Esconsidade (°)<input type="number" id="oaeEsconsidade" value="0" min="-75" max="75" step="0.1" inputmode="decimal"></label>
+        </div>
+        <label class="oae-field oae-field-wide">Sentido do eixo
+          <select id="oaeEixoModo">
+            <option value="auto">Pela rodovia (SNV, km crescente)</option>
+            <option value="manual">Azimute manual</option>
+          </select>
+        </label>
+        <label class="oae-field oae-field-wide" id="oaeAzimuteRow" hidden>Azimute do eixo (°, a partir do norte)
+          <input type="number" id="oaeAzimute" value="0" min="0" max="360" step="0.5" inputmode="decimal">
+        </label>
+        <label class="oae-check"><input type="checkbox" id="oaeInverter"> Inverter sentido (km decrescente)</label>
+        <label class="oae-check"><input type="checkbox" id="oaeEnviarDados" checked> Calcular também na aba Dados</label>
+        <div class="oae-actions">
+          <button type="submit" class="btn-export" id="oaeBtnAdd" disabled>Adicionar pontos</button>
+          <button type="button" class="btn-export-single" onclick="closeOaeBuilder()">Cancelar</button>
+        </div>
+      </form>
+
       <div class="pontos-empty" id="pontosEmpty">
-        <span style="font-size:28px;opacity:0.3;">📌</span>
-        <div style="font-family:var(--mono);font-size:9px;letter-spacing:1.5px;color:var(--muted);margin-top:8px;text-transform:uppercase;">Nenhum ponto criado</div>
-        <div style="font-family:var(--mono);font-size:8px;color:var(--border2);margin-top:4px;">Clique no botão acima ou use a barra de busca</div>
+        <div style="font-size:14px;font-weight:600;color:var(--text);margin-top:8px;">Nenhum ponto criado</div>
+        <div style="font-size:12px;color:var(--text2);margin-top:4px;text-align:center;">Clique no mapa, crie uma OAE ou use a barra de busca</div>
       </div>
       <div class="pontos-list" id="pontosList"></div>
     </div>
@@ -366,17 +419,17 @@
       </div>
 
       <div class="route-result-row">
-        <span class="route-result-label">TRAJETO:</span>
+        <span class="route-result-label">Trajeto:</span>
         <span class="route-result-value" id="routeTrajetoValue">—</span>
         <button class="route-result-copy" id="routeCopyTrajetoBtn" onclick="copyRouteTrajeto()" title="Copiar trajeto">Copiar</button>
       </div>
       <div class="route-result-row">
-        <span class="route-result-label">DIFERENÇA (KM):</span>
+        <span class="route-result-label">Diferença (km):</span>
         <span class="route-result-value" id="routeDiffValue">—</span>
         <button class="route-result-copy" id="routeCopyDiffBtn" onclick="copyRouteDiffKm()" title="Copiar diferença">Copiar</button>
       </div>
       <div class="route-export-row">
-        <button class="btn-export route-export-btn" id="routeDownloadBtn" type="button" onclick="downloadRoute()" title="Gera KML + CSV (trajeto/diferença) + imagem JPG e salva tudo de uma vez — a pasta é escolhida uma única vez">⬇ BAIXAR ROTA</button>
+        <button class="btn-export route-export-btn" id="routeDownloadBtn" type="button" onclick="downloadRoute()" title="Gera KML + CSV (trajeto/diferença) + imagem JPG e salva tudo de uma vez — a pasta é escolhida uma única vez">Baixar rota</button>
       </div>
     </div>
 
@@ -396,7 +449,7 @@
         </div>
         <div class="elem-tb-meta">
           REF <b id="elemMetaFile">—</b><br>
-          ELEM <b id="elemMetaElems">0</b> · TIPOS <b id="elemMetaTypes">0</b>
+          Elementos <b id="elemMetaElems">0</b> · tipos <b id="elemMetaTypes">0</b>
         </div>
       </div>
 
@@ -663,7 +716,7 @@
       <div id="gpxResults"></div>
 
       <div class="gpx-download-bar" id="gpxDownloadBar" style="display:none;">
-        <button class="elem-btn primary" id="gpxDownloadBtn" type="button" style="width:100%;">⬇ BAIXAR FOTOS COM GPS</button>
+        <button class="elem-btn primary" id="gpxDownloadBtn" type="button" style="width:100%;">Baixar fotos com GPS</button>
         <button class="elem-btn" id="gpxClearBtn" type="button" style="width:100%;margin-top:6px;">✕ Limpar</button>
       </div>
     </div>
@@ -685,8 +738,8 @@
     </div>
 
     <div class="export-bar" id="exportBar">
-      <button class="btn-export-single" id="exportSelectedBtn" onclick="exportSelectedPhotos()" style="display:none;" title="Baixar as fotos marcadas com a caixinha">⬇ BAIXAR SELECIONADAS (<span id="selectedPhotosCount">0</span>)</button>
-      <button class="btn-export" id="exportAllBtn" onclick="exportAllSmart()">⬇ EXPORTAR TUDO</button>
+      <button class="btn-export-single" id="exportSelectedBtn" onclick="exportSelectedPhotos()" style="display:none;" title="Baixar as fotos marcadas com a caixinha">Baixar selecionadas (<span id="selectedPhotosCount">0</span>)</button>
+      <button class="btn-export" id="exportAllBtn" onclick="exportAllSmart()">Exportar tudo</button>
     </div>
   </div>
 
@@ -694,15 +747,15 @@
 
   <div class="map-container">
     <div class="empty-map" id="emptyState">
-      <div class="empty-map-text">ENVIAR<br>FOTOS</div>
+      <div class="empty-map-text">Solte as fotos<br>aqui</div>
       <div class="empty-map-sub">As coordenadas de GPS aparecerão no mapa</div>
     </div>
     <div class="map-search-bar">
       <div class="map-search-pill">
-        <span class="kml-search-icon">🔍</span>
+        <svg class="kml-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input type="text" id="kmlSearchInput" class="kml-search-input"
-          placeholder="Buscar ponto no KML..." autocomplete="off" spellcheck="false"
-          style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-family:var(--mono);font-size:11px;letter-spacing:0.5px;padding:10px 0;">
+          placeholder="Buscar OAE, código SGO ou ponto do KML" autocomplete="off" spellcheck="false"
+          style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-family:var(--body);font-size:14px;padding:10px 0;">
         <button class="kml-search-clear" id="kmlSearchClear" title="Limpar" style="display:none;">✕</button>
       </div>
       <div class="kml-search-results" id="kmlSearchResults"></div>
@@ -721,8 +774,8 @@
     <input type="range" class="dup-gps-slider" id="dupGpsSlider" min="1" max="50" value="5" step="1">
   </div>
   <div class="dup-gps-btn-row">
-    <button class="dup-gps-btn primary" onclick="randomizeDupGps()">⇄ DISPERSAR</button>
-    <button class="dup-gps-btn ghost" onclick="closeDupGpsPopup()">IGNORAR</button>
+    <button class="dup-gps-btn primary" onclick="randomizeDupGps()">Dispersar</button>
+    <button class="dup-gps-btn ghost" onclick="closeDupGpsPopup()">Ignorar</button>
   </div>
 </div>
 
@@ -733,7 +786,7 @@
 
     <!-- KML DROP OVERLAY -->
     <div class="kml-drop-overlay" id="kmlDropOverlay">
-      <div class="kml-drop-msg" id="kmlDropMsg">SOLTAR KML<br>NO MAPA</div>
+      <div class="kml-drop-msg" id="kmlDropMsg">Solte o KML<br>no mapa</div>
     </div>
 
     <!-- KML PROGRESS -->
@@ -771,11 +824,11 @@
     </div>
 
     <div class="map-overlay">
-      <button class="map-btn" id="fitAllBtn" style="display:none" onclick="fitAll()">⊡ AGRUPAR</button>
-      <button class="map-btn" id="clearBtn" style="display:none" onclick="clearAll()">✕ LIMPAR</button>
-      <button class="map-btn" id="measureBtn" onclick="toggleMeasure()" title="Medir distância">📏 MEDIR</button>
-      <button class="map-btn" id="snvBtn" onclick="alignToSNV()" title="Alinhar mapa ao sentido da rodovia (LD_INICIO_OAE)">🧭 SNV</button>
-      <button class="map-btn" id="svBtn" onclick="openGoogleMaps()" title="Abrir Google Maps no ponto selecionado">🗺 GOOGLE MAPS</button>
+      <button class="map-btn" id="fitAllBtn" style="display:none" onclick="fitAll()">Agrupar</button>
+      <button class="map-btn" id="clearBtn" style="display:none" onclick="clearAll()">Limpar</button>
+      <button class="map-btn" id="measureBtn" onclick="toggleMeasure()" title="Medir distância">Medir</button>
+      <button class="map-btn" id="snvBtn" onclick="alignToSNV()" title="Alinhar mapa ao sentido da rodovia (LD_INICIO_OAE)">SNV</button>
+      <button class="map-btn" id="svBtn" onclick="openGoogleMaps()" title="Abrir Google Maps no ponto selecionado">Google Maps</button>
     </div>
 
     <!-- DNIT LAYER PANEL -->
@@ -820,7 +873,7 @@
         <div id="kmlLayerList"></div>
 
         <!-- ORIENTATION LAYERS -->
-        <div style="padding:6px 10px 4px;font-family:var(--mono);font-size:8px;letter-spacing:2px;color:var(--accent);border-top:1px solid var(--border);margin-top:4px;">ORIENTAÇÃO</div>
+        <div style="padding:6px 10px 4px;font-family:var(--mono);font-size:8px;color:var(--text2);border-top:1px solid var(--border);margin-top:4px;">Orientação</div>
 
         <div class="layer-item" id="layerCities" onclick="toggleOrientLayer('cities')">
           <div class="layer-check" id="checkCities" style="background:none;border-color:#555;font-size:10px;color:#888;">○</div>
@@ -868,12 +921,12 @@
 <div class="issues-alert-overlay" id="issuesAlertOverlay" onclick="closeIssuesAlert(event)">
   <div class="issues-alert-box">
     <span class="issues-alert-icon">⚠️</span>
-    <div class="issues-alert-title">ATENÇÃO</div>
+    <div class="issues-alert-title">Atenção</div>
     <div class="issues-alert-list" id="issuesAlertList"></div>
 
     <div class="issues-alert-actions" id="issuesAlertActions">
-      <button class="issues-alert-action-btn" id="mpUpscaleBtn" onclick="upscaleLowMpPhotos()">⬆ REDIMENSIONAR PARA 12MP</button>
-      <button class="issues-alert-action-btn" id="sizeCompressBtn" onclick="compressOverSizePhotos()">🗜 COMPACTAR PARA ATÉ 25MB</button>
+      <button class="issues-alert-action-btn" id="mpUpscaleBtn" onclick="upscaleLowMpPhotos()">Redimensionar para 12 MP</button>
+      <button class="issues-alert-action-btn" id="sizeCompressBtn" onclick="compressOverSizePhotos()">Compactar para até 25 MB</button>
     </div>
 
     <div class="issues-upscale-progress" id="mpUpscaleProgress" style="display:none">
@@ -885,7 +938,7 @@
       <div class="issues-progress-label" id="sizeCompressLabel">Processando...</div>
     </div>
 
-    <button class="issues-alert-close" onclick="closeIssuesAlert()">OK, ENTENDI</button>
+    <button class="issues-alert-close" onclick="closeIssuesAlert()">Ok, entendi</button>
   </div>
 </div>
 
@@ -915,7 +968,7 @@
         <g class="eob-car"><rect x="-6" y="38" width="12" height="6" rx="1.6"/></g>
       </svg>
     </div>
-    <div class="export-overlay-title">EXPORTANDO</div>
+    <div class="export-overlay-title">Exportando</div>
     <div class="export-overlay-sub" id="exportOverlaySub">Preparando as fotos...</div>
     <div class="export-progress-bar">
       <div class="export-progress-fill" id="exportProgressFill"></div>
@@ -934,30 +987,32 @@
      LOAD ORDER MATTERS. The files are numbered; keep them in this order.
      Concatenating them in this order reproduces the original program.
      =========================================================================== -->
-<script src="js/00-core.js?v=48" defer></script>
-<script src="js/01-map-core.js?v=48" defer></script>
-<script src="js/02-orientation-layers.js?v=48" defer></script>
-<script src="js/03-state.js?v=48" defer></script>
-<script src="js/04-photos.js?v=48" defer></script>
-<script src="js/05-photo-markers.js?v=48" defer></script>
-<script src="js/06-export.js?v=48" defer></script>
-<script src="js/07-map-ui.js?v=48" defer></script>
-<script src="js/08-kml.js?v=48" defer></script>
-<script src="js/09-tabs-bulk.js?v=48" defer></script>
-<script src="js/10-interactions.js?v=48" defer></script>
-<script src="js/11-photo-fixes.js?v=48" defer></script>
-<script src="js/12-search-pontos.js?v=48" defer></script>
-<script src="js/13-sorting.js?v=48" defer></script>
-<script src="js/14-tools.js?v=48" defer></script>
-<script src="js/15-routes.js?v=48" defer></script>
-<script src="js/16-medidas.js?v=48" defer></script>
-<script src="js/17-elementos.js?v=48" defer></script>
-<script src="js/18-nomes.js?v=48" defer></script>
-<script src="js/19-boot.js?v=48" defer></script>
-<script src="js/20-fotos-superiores.js?v=48" defer></script>
-<script src="js/21-municipios-br.js?v=48" defer></script>
-<script src="js/22-gpx.js?v=48" defer></script>
-<script src="js/23-inspecoes.js?v=48" defer></script>
-<script src="js/24-conferencia.js?v=48" defer></script>
+<script src="js/00-core.js?v=50" defer></script>
+<script src="js/01-map-core.js?v=50" defer></script>
+<script src="js/02-orientation-layers.js?v=50" defer></script>
+<script src="js/03-state.js?v=50" defer></script>
+<script src="js/04-photos.js?v=50" defer></script>
+<script src="js/05-photo-markers.js?v=50" defer></script>
+<script src="js/06-export.js?v=50" defer></script>
+<script src="js/07-map-ui.js?v=50" defer></script>
+<script src="js/08-kml.js?v=50" defer></script>
+<script src="js/09-tabs-bulk.js?v=50" defer></script>
+<script src="js/10-interactions.js?v=50" defer></script>
+<script src="js/11-photo-fixes.js?v=50" defer></script>
+<script src="js/12-search-pontos.js?v=50" defer></script>
+<script src="js/13-sorting.js?v=50" defer></script>
+<script src="js/14-tools.js?v=50" defer></script>
+<script src="js/15-routes.js?v=50" defer></script>
+<script src="js/25-snv-local.js?v=50" defer></script>
+<script src="js/16-medidas.js?v=50" defer></script>
+<script src="js/17-elementos.js?v=50" defer></script>
+<script src="js/18-nomes.js?v=50" defer></script>
+<script src="js/19-boot.js?v=50" defer></script>
+<script src="js/20-fotos-superiores.js?v=50" defer></script>
+<script src="js/21-municipios-br.js?v=50" defer></script>
+<script src="js/22-gpx.js?v=50" defer></script>
+<script src="js/23-inspecoes.js?v=50" defer></script>
+<script src="js/24-conferencia.js?v=50" defer></script>
+<script src="js/26-oae-builder.js?v=50" defer></script>
 </body>
 </html>

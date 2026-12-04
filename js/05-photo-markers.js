@@ -60,7 +60,7 @@ function buildPhotoPopupHtml(photo) {
           value="${escapeHtml(dateVal)}" placeholder="—">
       </div>
       <div class="popup-btn-row">
-        <button class="popup-save-btn" onclick="savePopupEdits('${id}')">SALVAR</button>
+        <button class="popup-save-btn" onclick="savePopupEdits('${id}')">Salvar</button>
         <button class="popup-relocate-btn" onclick="startRelocateMode('${id}')" title="Clicar no mapa para redefinir a localização">🗺</button>
         ${hasGps ? `<button class="popup-relocate-btn" onclick="openSVAtMarker(${photo.lat}, ${photo.lng})" title="Abrir no Google Maps">🌐</button>` : ''}
       </div>

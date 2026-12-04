@@ -94,7 +94,8 @@ function _extractMedidasPointsFromKml(parsedLayer) {
       groupKey: match.groupKey,
       lat: latlng.lat,
       lng: latlng.lng,
-      elevation: _extractMedidasElevation(props, sl)
+      // Pontos gerados pelo "Criar OAE" (aba Pontos) não têm altitude medida.
+      elevation: props.semAltitude ? null : _extractMedidasElevation(props, sl)
     });
   });
   return found;
@@ -289,7 +290,7 @@ function registerMedidasKmlDrop(parsedLayer) {
 // it's normalized to null here and the real Código SNV is fetched
 // separately from a different source (see _fetchCodigoSnv below).
 function _extractDnitBrUf(data) {
-  const rec = Array.isArray(data) ? data[0] : data;
+  const rec = typeof pickDnitRecord === 'function' ? pickDnitRecord(data) : (Array.isArray(data) ? data[0] : data);
   if (!rec || typeof rec !== 'object') return { br: null, uf: null, codigoSnv: null, versaoSnv: null };
   const br = rec.br ?? rec.BR ?? rec.Br ?? null;
   const uf = rec.uf ?? rec.UF ?? rec.Uf ?? null;
@@ -350,7 +351,12 @@ async function _startMedidasLdInicioLookups(s) {
   const ld = s.points.LD_INICIO_OAE;
   if (!ld) return;
 
+  // Base local do SNV (Unidade Local, Cidades, fallback de SNV/BR/UF/km).
+  // Começa a baixar já, em paralelo com a consulta ao DNIT.
+  const snvReady = loadSnvBase().catch(err => { console.warn('snv_base.json indisponível:', err); return null; });
+
   (async () => {
+    let dnitOk = false;
     try {
       const dateStr = getTodayDnitDateParam();
       const url = `https://servicos.dnit.gov.br/sgplan/apigeo/rotas/localizarkm?lng=${ld.lng}&lat=${ld.lat}&r=250&data=${dateStr}`;
@@ -358,34 +364,53 @@ async function _startMedidasLdInicioLookups(s) {
       let data = null;
       try { data = await res.json(); } catch (_) { data = await res.text().catch(() => null); }
       const km = extractDnitKm(data);
-      s.dnitKm = km != null ? km : (data ? JSON.stringify(data).slice(0, 80) : '—');
       const { br, uf, codigoSnv, versaoSnv } = _extractDnitBrUf(data);
+      if (br == null && km == null) throw new Error('localizarkm sem resultado');
+      dnitOk = true;
+      s.dnitKm = km != null ? km : '—';
       s.dnitBr = br != null ? String(br) : '—';
       s.dnitUf = uf != null ? String(uf) : '—';
       s.dnitSnvVersao = versaoSnv != null ? String(versaoSnv) : '—';
-
-      // Consulta separada -- ver comentário de _fetchCodigoSnv. Erro aqui
-      // (fora do ar, CORS) não deve apagar BR/UF/km que já vieram acima.
-      try {
-        const codigoFromLayer = await _fetchCodigoSnv(ld.lat, ld.lng);
-        s.dnitSnvCodigo = codigoFromLayer != null ? codigoFromLayer : (codigoSnv != null ? String(codigoSnv) : '—');
-      } catch (snvErr) {
-        console.warn('Código SNV (camada IBAMA/PAMGIA) lookup failed:', snvErr);
-        s.dnitSnvCodigo = codigoSnv != null ? String(codigoSnv) : '—';
-      }
+      s._dnitCodigoApi = codigoSnv != null ? String(codigoSnv) : null;
     } catch (err) {
-      console.error('DNIT localizarkm lookup (medidas) failed:', err);
-      s.dnitKm = 'erro na consulta';
-      s.dnitBr = 'erro na consulta';
-      s.dnitUf = 'erro na consulta';
-      s.dnitSnvCodigo = 'erro na consulta';
-      s.dnitSnvVersao = 'erro na consulta';
+      console.warn('DNIT localizarkm (medidas) falhou -- usando base SNV local:', err);
     }
+
+    const base = await snvReady;
+    const loc = base ? snvLocate(ld.lat, ld.lng, dnitOk ? s.dnitBr : null) : null;
+    s._snvLoc = loc;
+
+    // Sem DNIT: BR/UF/km/versão saem da base local (quando o ponto está na via).
+    if (!dnitOk) {
+      if (loc) {
+        s.dnitBr = String(parseInt(loc.seg.br, 10));
+        s.dnitUf = loc.seg.uf;
+        s.dnitKm = _truncDecimals(loc.km, 2);
+        s.dnitSnvVersao = base.versao || '—';
+      } else {
+        s.dnitKm = s.dnitBr = s.dnitUf = s.dnitSnvVersao = 'erro na consulta';
+      }
+    }
+
+    // Unidade Local: SNV, e coluna "ul" da BASE_COLEP quando o SNV não tiver.
+    const ul = base ? snvUnidadeLocal(loc, ld.lat, ld.lng, s.groupKey) : null;
+    s.unidadeLocal = ul ? ul.ul : (base ? 'não encontrada' : 'erro na consulta');
+    _renderMedidasList();
+
+    // Código SNV: consulta online (IBAMA/PAMGIA); base local só se ela falhar.
+    try {
+      const codigoFromLayer = await _fetchCodigoSnv(ld.lat, ld.lng);
+      s.dnitSnvCodigo = codigoFromLayer != null ? codigoFromLayer
+        : (s._dnitCodigoApi || (loc ? loc.seg.codigo : '—'));
+    } catch (snvErr) {
+      console.warn('Código SNV (camada IBAMA/PAMGIA) falhou -- usando base local:', snvErr);
+      s.dnitSnvCodigo = loc ? loc.seg.codigo : (s._dnitCodigoApi || 'erro na consulta');
+    }
+
     _renderMedidasList();
     // O TRAJETO da aba Rotas começa/termina na BR desta linha -- se a rota
     // já foi desenhada antes da consulta voltar, recalcula agora.
     if (typeof _scheduleRouteResultsUpdate === 'function') _scheduleRouteResultsUpdate();
-    // Only makes sense once we know which BR the structure is on.
     _startMedidasCidadesLookup(s);
   })();
 
@@ -400,191 +425,32 @@ async function _startMedidasLdInicioLookups(s) {
 }
 
 // ─── CIDADE ANTES / CIDADE DEPOIS ──────────────────────────────────────────
-// Nearest place along the *same* federal highway the structure is on, one
-// in each direction of travel.
-//
-// This used to be a single two-stage Overpass query (find the BR's ways,
-// then find cities/towns near THAT specific set via "around.brways") --
-// dropped because that set-based syntax is harder to get exactly right and
-// gave zero results in practice. Replaced with two independent, simple
-// queries (each an extremely common, well-tested Overpass shape) combined
-// client-side instead:
-//   1. every settlement (city/town/village -- village included because
-//      that's how OSM tags a lot of small Brazilian towns, especially in
-//      rural stretches) within a generous radius of the structure;
-//   2. the BR's own way geometry within that same radius.
-// A settlement only counts as "on this BR" if it falls within
-// CIDADE_MATCH_RADIUS_M of that geometry -- if that check finds nothing
-// (e.g. the BR fetch came back empty), it falls back to the plain
-// nearest-in-that-direction settlement rather than showing nothing at all.
-const CIDADE_SEARCH_RADIUS_M      = 80000;  // generous -- rural BR stretches can be sparse
-const CIDADE_WIDE_SEARCH_RADIUS_M = 250000; // 2ª tentativa, ao longo da mesma BR, quando nada no raio normal atinge CIDADE_MIN_POPULATION
-const CIDADE_MATCH_RADIUS_M       = 8000;   // how close to the BR geometry a place still counts as "on it"
-const CIDADE_MIN_POPULATION       = 10000;  // Antes/Depois só considera cidades com essa população (tag OSM "population") ou mais
+// Usado também pela aba Rotas (15-routes.js) para ignorar assentamentos
+// do INCRA ("P.A. Truaru") que o OSM marca como place=village.
+const CIDADE_NAME_EXCLUDE_RE = /^p\.?\s*a\.?\s/i;
 
-async function _overpassQuery(query) {
-  let lastErr = null;
-  // Reuses the same two public Overpass mirrors already used for the
-  // Rotas tab's road labels (see OVERPASS_ROAD_LABEL_ENDPOINTS in
-  // 15-routes.js -- loaded before this file).
-  for (const endpoint of OVERPASS_ROAD_LABEL_ENDPOINTS) {
-    try {
-      const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      return data.elements || [];
-    } catch (err) {
-      lastErr = err;
-      console.warn(`Overpass query failed (${endpoint}):`, err);
-    }
-  }
-  throw lastErr || new Error('Todos os espelhos do Overpass falharam');
-}
-
-function _fetchCidadesNear(lat, lng, radiusM) {
-  return _overpassQuery(
-    `[out:json][timeout:25];node(around:${radiusM},${lat},${lng})["place"~"^(city|town|village)$"];out body;`
-  );
-}
-
-function _fetchBRWaysNear(lat, lng, digits, radiusM) {
-  return _overpassQuery(
-    `[out:json][timeout:25];way(around:${radiusM},${lat},${lng})["highway"]["ref"~"BR[-\\s]?0*${digits}\\b",i];out geom;`
-  );
-}
-
-// Initial great-circle bearing from (lat1,lng1) to (lat2,lng2), in degrees,
-// 0 = north, clockwise.
-function _bearingBetween(lat1, lng1, lat2, lng2) {
-  const phi1 = lat1 * Math.PI / 180, phi2 = lat2 * Math.PI / 180;
-  const dLambda = (lng2 - lng1) * Math.PI / 180;
-  const y = Math.sin(dLambda) * Math.cos(phi2);
-  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-
-function _angleDiff(a, b) {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
-
-// Excludes place names that aren't really an independent city/town --
-// e.g. "P.A. Truaru" / "PA Nova Amazônia" are INCRA rural settlement
-// projects (Projetos de Assentamento), which OSM sometimes tags as
-// place=village even though they're really a district/subdivision of a
-// bigger city (Boa Vista, in these cases) rather than their own town.
-const CIDADE_NAME_EXCLUDE_RE = /^p\.?\s*a\.?\s/i; // "P.A. " / "PA " prefix
-
-// Extrai a população de um node do OSM (tag "population"), tolerando
-// separadores de milhar ("12.345", "12,345"). Retorna null quando a tag
-// não existe ou não é um número -- esses lugares nunca contam como
-// "cidade grande" (ver _pickCidadesAntesDepois), mesmo se forem a
-// candidata mais próxima.
-function _cityPopulation(c) {
-  const raw = c.tags && c.tags.population;
-  if (raw == null) return null;
-  const digits = String(raw).replace(/\D/g, '');
-  if (!digits) return null;
-  const n = parseInt(digits, 10);
-  return Number.isFinite(n) ? n : null;
-}
-
-// Splits candidate places into "ahead" (Depois) vs "behind" (Antes)
-// relative to the highway's own direction of travel at the structure
-// (roadCompassBearing), then keeps the nearest of each. Quando
-// minPopulation é informado, ignora qualquer candidata sem população
-// conhecida no OSM ou abaixo do mínimo.
-function _pickCidadesAntesDepois(cities, structLat, structLng, roadCompassBearing, minPopulation) {
-  let antes = null, antesDist = Infinity;
-  let depois = null, depoisDist = Infinity;
-
-  cities.forEach(c => {
-    if (!c.tags || !c.tags.name || c.lat == null || c.lon == null) return;
-    if (CIDADE_NAME_EXCLUDE_RE.test(c.tags.name)) return;
-    if (minPopulation != null) {
-      const pop = _cityPopulation(c);
-      if (pop == null || pop < minPopulation) return;
-    }
-    const bearingToCity = _bearingBetween(structLat, structLng, c.lat, c.lon);
-    const dist = _haversineKm(structLat, structLng, c.lat, c.lon);
-    if (_angleDiff(bearingToCity, roadCompassBearing) <= 90) {
-      if (dist < depoisDist) { depoisDist = dist; depois = c.tags.name; }
-    } else {
-      if (dist < antesDist) { antesDist = dist; antes = c.tags.name; }
-    }
-  });
-
-  return { antes, depois };
-}
-
+// Cidade Antes / Depois a partir da base local (sedes municipais +
+// capitais projetadas sobre o Eixo Principal da BR -- ver 25-snv-local.js).
+// Antes = sede mais próxima no sentido de km decrescente; Depois = km
+// crescente. Só entram sedes que ficam na mesma rodovia da OAE.
 async function _startMedidasCidadesLookup(s) {
   const ld = s.points.LD_INICIO_OAE;
-  const a  = s.analysis;
-  if (!ld || !a) return;
-  // Soltar o mesmo KML duas vezes disparava a consulta de novo por cima da
-  // que ainda estava em andamento, dobrando as chamadas ao Overpass.
+  if (!ld) return;
   if (s._cidadesPending) return;
   s._cidadesPending = true;
-
-  s.cidadeAntes = 'consultando…';
-  s.cidadeDepois = 'consultando…';
+  if (s.cidadeAntes == null) s.cidadeAntes = 'consultando…';
+  if (s.cidadeDepois == null) s.cidadeDepois = 'consultando…';
   _renderMedidasList();
-
   try {
-    const digits = String(s.dnitBr || '').replace(/\D/g, '');
-    // Same UTM-plane-angle -> compass-bearing conversion used elsewhere in
-    // this file: anguloEixo is the bridge's own longitudinal axis, which
-    // is also the highway's direction of travel at that exact point.
-    const roadBearing = (90 - a.anguloEixo + 360) % 360;
-
-    // Busca cidades num raio e filtra pelas que ficam sobre a geometria da
-    // própria BR. CORREÇÃO: antes, quando a checagem contra a BR não achava
-    // nenhuma cidade (via não encontrada no Overpass, nenhuma dentro de
-    // CIDADE_MATCH_RADIUS_M da geometria, etc.), o código caía de volta para
-    // "qualquer cidade próxima, de qualquer rodovia" -- por isso apareciam
-    // sugestões de cidades que não têm nada a ver com a BR do KML sendo
-    // analisado. Isso só é aceitável quando a BR em si é desconhecida (sem
-    // "digits" não há contra o que filtrar); sabendo a BR, uma cidade que
-    // não bateu na checagem é tratada como "não encontrada" em vez de
-    // arriscar mostrar uma cidade errada num relatório de inspeção.
-    async function candidatesAt(radiusM) {
-      if (!digits) return await _fetchCidadesNear(ld.lat, ld.lng, radiusM); // BR desconhecida -- nada pra filtrar contra
-      let cities, brWays;
-      try {
-        [cities, brWays] = await Promise.all([
-          _fetchCidadesNear(ld.lat, ld.lng, radiusM),
-          _fetchBRWaysNear(ld.lat, ld.lng, digits, radiusM)
-        ]);
-      } catch (err) {
-        console.warn('Cidade Antes/Depois (filtro por BR) falhou:', err);
-        return [];
-      }
-      if (!brWays.length) return [];
-      const matchKm = CIDADE_MATCH_RADIUS_M / 1000;
-      return cities.filter(c => c.lat != null && c.lon != null && brWays.some(w =>
-        (w.geometry || []).some(pt => _haversineKm(c.lat, c.lon, pt.lat, pt.lon) <= matchKm)
-      ));
+    await loadSnvBase();
+    const loc = s._snvLoc || snvLocate(ld.lat, ld.lng, /^\d+$/.test(String(s.dnitBr)) ? s.dnitBr : null);
+    if (!loc || !loc.ref) {
+      s.cidadeAntes = s.cidadeDepois = 'não encontrada';
+    } else {
+      const { antes, depois } = snvCidadesAntesDepois(loc.seg.br, loc.ref.uf, loc.ref.km);
+      if (!s._cidadeManual || !s._cidadeManual.cidadeAntes) s.cidadeAntes = antes || 'não encontrada';
+      if (!s._cidadeManual || !s._cidadeManual.cidadeDepois) s.cidadeDepois = depois || 'não encontrada';
     }
-
-    let { antes, depois } = _pickCidadesAntesDepois(
-      await candidatesAt(CIDADE_SEARCH_RADIUS_M), ld.lat, ld.lng, roadBearing, CIDADE_MIN_POPULATION
-    );
-
-    // Nenhuma cidade com população >= CIDADE_MIN_POPULATION no raio normal,
-    // numa das duas direções -- amplia a busca ao longo da mesma BR antes
-    // de desistir, já que o objetivo é sempre indicar uma cidade de
-    // referência de porte relevante, não a povoação mais próxima de
-    // qualquer tamanho.
-    if (antes == null || depois == null) {
-      const wide = _pickCidadesAntesDepois(
-        await candidatesAt(CIDADE_WIDE_SEARCH_RADIUS_M), ld.lat, ld.lng, roadBearing, CIDADE_MIN_POPULATION
-      );
-      if (antes == null) antes = wide.antes;
-      if (depois == null) depois = wide.depois;
-    }
-
-    s.cidadeAntes = antes || 'não encontrada';
-    s.cidadeDepois = depois || 'não encontrada';
   } catch (err) {
     console.error('Cidade Antes/Depois lookup failed:', err);
     s.cidadeAntes = 'erro na consulta';
@@ -724,9 +590,10 @@ function _renderMedidasList() {
         <div class="medidas-subhead">LD_INICIO_OAE</div>
         ${_medidasCopyRow('LAT', _truncDecimals(ld.lat, 8), false)}
         ${_medidasCopyRow('LONG', _truncDecimals(ld.lng, 8), false)}
-        ${_medidasCopyRow('Altitude Geométrica', Number(ld.elevation).toFixed(2), false)}
+        ${_medidasCopyRow('Altitude Geométrica', ld.elevation != null ? Number(ld.elevation).toFixed(2) : '—', false)}
         ${_medidasCopyRow('BR', s.dnitBr != null ? s.dnitBr : 'consultando…', s.dnitBr == null)}
         ${_medidasCopyRow('UF', s.dnitUf != null ? s.dnitUf : 'consultando…', s.dnitUf == null)}
+        ${_medidasCopyRow('Unidade Local', s.unidadeLocal != null ? s.unidadeLocal : 'consultando…', s.unidadeLocal == null)}
         ${_medidasCopyRow('Local na Via (km)', s.dnitKm != null ? s.dnitKm : 'consultando…', s.dnitKm == null)}
         ${_medidasCopyRow('Código SNV', s.dnitSnvCodigo != null ? s.dnitSnvCodigo : 'consultando…', s.dnitSnvCodigo == null)}
         ${_medidasCopyRow('Versão SNV', s.dnitSnvVersao != null ? s.dnitSnvVersao : 'consultando…', s.dnitSnvVersao == null)}
@@ -784,26 +651,12 @@ function _renderMedidasList() {
 
 // ─── ESCOLHER CIDADE ANTES/DEPOIS CLICANDO NO MAPA ─────────────────────────
 // A busca automática (_startMedidasCidadesLookup acima) tenta acertar
-// sozinha, filtrando por população e pela geometria da BR -- mas às vezes a
+// sozinha pela geometria da BR no SNV -- mas às vezes a
 // pessoa já sabe exatamente qual cidade quer usar (ou o KML nem tem uma BR
 // identificada). Clicar no valor de Cidade Antes/Depois entra em modo de
-// seleção: o próximo clique no mapa vira a cidade mais próxima daquele
-// ponto (sem filtro de população nem de BR -- a escolha manual já é a
-// confirmação de que aquele é o ponto certo).
-const MEDIDAS_CIDADE_PICK_RADIUS_M      = 15000; // 15km
-const MEDIDAS_CIDADE_PICK_WIDE_RADIUS_M = 60000; // 60km, se nada aparecer no raio normal
-
-function _nearestCidade(cities, lat, lng) {
-  let best = null, bestDist = Infinity;
-  cities.forEach(c => {
-    if (!c.tags || !c.tags.name || c.lat == null || c.lon == null) return;
-    if (CIDADE_NAME_EXCLUDE_RE.test(c.tags.name)) return;
-    const dist = _haversineKm(lat, lng, c.lat, c.lon);
-    if (dist < bestDist) { bestDist = dist; best = c.tags.name; }
-  });
-  return best;
-}
-
+// seleção: o próximo clique no mapa vira a sede municipal mais próxima
+// daquele ponto (sem filtro de BR -- a escolha manual já é a confirmação
+// de que aquele é o ponto certo).
 let _medidasCidadePick = null; // { key, field, click, keydown }
 
 function _cancelMedidasCidadePicking() {
@@ -845,13 +698,9 @@ function _startMedidasCidadePicking(key, field) {
     s[field] = 'consultando…';
     _renderMedidasList();
     try {
-      let cities = await _fetchCidadesNear(lat, lng, MEDIDAS_CIDADE_PICK_RADIUS_M);
-      let name = _nearestCidade(cities, lat, lng);
-      if (!name) {
-        cities = await _fetchCidadesNear(lat, lng, MEDIDAS_CIDADE_PICK_WIDE_RADIUS_M);
-        name = _nearestCidade(cities, lat, lng);
-      }
-      s[field] = name || 'não encontrada';
+      await loadSnvBase();
+      s[field] = snvNearestCidade(lat, lng) || 'não encontrada';
+      s._cidadeManual = Object.assign(s._cidadeManual || {}, { [field]: true });
     } catch (err) {
       console.error(`${label} (seleção manual no mapa) falhou:`, err);
       s[field] = 'erro na consulta';

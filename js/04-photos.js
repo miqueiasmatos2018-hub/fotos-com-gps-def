@@ -22,7 +22,7 @@ const progressFill = document.getElementById('progressFill');
 // Quantas fotos são decodificadas ao mesmo tempo para gerar miniatura.
 // Sem esse limite, um lote de 200 fotos de 12MP disparava 200 decodificações
 // simultâneas e travava (ou derrubava) a aba por falta de memória.
-const THUMB_CONCURRENCY = 4;
+const THUMB_CONCURRENCY = 6;
 const THUMB_SIZE = 80;
 
 // input de arquivo (escondido, acionado pela UI do mapa)
@@ -143,13 +143,67 @@ function _drawThumbFromSource(source, srcW, srcH) {
   return c.toDataURL('image/jpeg', 0.55);
 }
 
+// Orientation do EXIF -> número (o exifr, com translateValues, devolve texto).
+function _exifOrientationNum(exif) {
+  const o = exif && exif.Orientation;
+  if (o == null) return 1;
+  if (typeof o === 'number') return o;
+  const t = String(o).toLowerCase();
+  if (t.includes('mirror')) return 1; // espelhadas: raríssimas, sem rotação na miniatura
+  if (t.includes('180')) return 3;
+  if (t.includes('90')) return 6;
+  if (t.includes('270')) return 8;
+  return 1;
+}
+
+// Miniatura a partir da prévia que a câmera já grava dentro do EXIF
+// (~160x120). Decodificar isso é instantâneo; antes, cada foto de 12-48 MP
+// era decodificada inteira só para gerar um quadradinho de 80 px -- era o
+// que mais pesava ao carregar um lote. Só usada quando as dimensões reais
+// vêm do EXIF (senão precisamos decodificar de qualquer jeito).
+async function _thumbFromEmbedded(photo, known) {
+  if (!known || typeof exifr === 'undefined' || !exifr.thumbnail || !window.createImageBitmap) return null;
+  let bytes;
+  try { bytes = await exifr.thumbnail(photo.file); } catch (_) { return null; }
+  if (!bytes || !bytes.length) return null;
+  let bmp;
+  try { bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' })); } catch (_) { return null; }
+  try {
+    // Algumas câmeras gravam a prévia 4:3 com tarjas pretas em fotos 16:9:
+    // recorta a prévia para a proporção real da foto antes de usar.
+    let sx = 0, sy = 0, sw = bmp.width, sh = bmp.height;
+    const aspect = known.w / known.h;
+    const tAspect = sw / sh;
+    if (Math.abs(tAspect - aspect) / aspect > 0.05) {
+      if (tAspect > aspect) { const nw = sh * aspect; sx = (sw - nw) / 2; sw = nw; }
+      else { const nh = sw / aspect; sy = (sh - nh) / 2; sh = nh; }
+    }
+    // Recorte central quadrado ("cover") + rotação conforme Orientation.
+    const side = Math.min(sw, sh);
+    sx += (sw - side) / 2; sy += (sh - side) / 2;
+    const c = document.createElement('canvas');
+    c.width = c.height = THUMB_SIZE;
+    const ctx = c.getContext('2d');
+    const rot = { 3: 180, 6: 90, 8: 270 }[_exifOrientationNum(photo.exif)] || 0;
+    ctx.translate(THUMB_SIZE / 2, THUMB_SIZE / 2);
+    ctx.rotate(rot * Math.PI / 180);
+    ctx.drawImage(bmp, sx, sy, side, side, -THUMB_SIZE / 2, -THUMB_SIZE / 2, THUMB_SIZE, THUMB_SIZE);
+    return c.toDataURL('image/jpeg', 0.7);
+  } finally {
+    if (bmp.close) bmp.close();
+  }
+}
+
 async function buildThumbForPhoto(photo) {
   const known = _exifDimensions(photo.exif);
   let width = known ? known.w : null;
   let height = known ? known.h : null;
 
   try {
-    if (window.createImageBitmap) {
+    const fast = await _thumbFromEmbedded(photo, known);
+    if (fast) {
+      photo.thumbUrl = fast;
+    } else if (window.createImageBitmap) {
       // Se já sabemos as dimensões, pedimos ao decodificador uma versão
       // reduzida direto -- não há motivo para materializar a imagem cheia.
       let bmp;
@@ -349,7 +403,7 @@ function refreshDateTimeline() {
   if (!container) return;
 
   if (!photos.length) {
-    container.innerHTML = '<div class="date-timeline-empty">NENHUMA FOTO ADICIONADA</div>';
+    container.innerHTML = '<div class="date-timeline-empty">Nenhuma foto adicionada</div>';
     return;
   }
 

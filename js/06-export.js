@@ -180,20 +180,128 @@ async function _rebuildViaCanvas(photo) {
   return _binaryStringToBlob(binary, 'image/jpeg');
 }
 
+// ─── GRAVAÇÃO RÁPIDA DE EXIF ───────────────────────────────────────────────
+// O EXIF fica no cabeçalho do JPEG (primeiros KB). A versão anterior lia a
+// foto INTEIRA (10-25 MB), convertia byte a byte para string, deixava o
+// piexif refazer o arquivo todo e convertia de volta -- era isso que
+// deixava a exportação lenta. Agora só o cabeçalho é lido; o bloco EXIF
+// novo é montado e o restante da imagem é reaproveitado com Blob.slice(),
+// sem ser lido nem copiado pelo JavaScript. O resultado é byte a byte o
+// mesmo que o piexif.insert produzia (mesma posição do segmento APP1).
+
+function _u8ToBin(u8) {
+  let out = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < u8.length; i += CHUNK) {
+    out += String.fromCharCode.apply(null, u8.subarray(i, i + CHUNK));
+  }
+  return out;
+}
+
+// Lê só os segmentos anteriores ao SOS (início dos dados da imagem).
+async function _readJpegHeader(blob) {
+  let size = Math.min(blob.size, 256 * 1024);
+  let buf = new Uint8Array(await blob.slice(0, size).arrayBuffer());
+  if (buf[0] !== 0xFF || buf[1] !== 0xD8) throw new Error('Não é JPEG');
+  const segs = [];
+  let pos = 2;
+  const ensure = async need => {
+    if (need <= buf.length) return;
+    if (buf.length >= blob.size) throw new Error('JPEG truncado');
+    size = Math.min(blob.size, Math.max(need + 4096, buf.length * 2));
+    buf = new Uint8Array(await blob.slice(0, size).arrayBuffer());
+  };
+  for (let guard = 0; guard < 500; guard++) {
+    await ensure(pos + 4);
+    if (buf[pos] !== 0xFF) throw new Error('Marcador JPEG inválido');
+    const m = buf[pos + 1];
+    if (m === 0xFF) { pos++; continue; }                     // bytes de preenchimento
+    if (m === 0xDA || m === 0xD9) return { buf, segs, restStart: pos };
+    if ((m >= 0xD0 && m <= 0xD7) || m === 0x01) { pos += 2; continue; }
+    const len = (buf[pos + 2] << 8) | buf[pos + 3];
+    const end = pos + 2 + len;
+    await ensure(end);
+    const isExif = m === 0xE1 && buf[pos + 4] === 0x45 && buf[pos + 5] === 0x78 &&
+      buf[pos + 6] === 0x69 && buf[pos + 7] === 0x66 && buf[pos + 8] === 0 && buf[pos + 9] === 0;
+    segs.push({ start: pos, end, isExif });
+    pos = end;
+  }
+  throw new Error('Cabeçalho JPEG longo demais');
+}
+
+// EXIF atual de um JPEG (objeto do piexif) lendo só o cabeçalho.
+async function readExifObjFast(blob) {
+  const { buf, segs } = await _readJpegHeader(blob);
+  const seg = segs.find(sg => sg.isExif);
+  if (!seg) return null;
+  try { return piexif.load(_u8ToBin(buf.subarray(seg.start + 4, seg.end))); } catch (_) { return null; }
+}
+
+// Grava no JPEG `blob` o EXIF devolvido por makeExifObj(exifAtualOuNull).
+async function spliceExifIntoJpeg(blob, makeExifObj) {
+  const { buf, segs, restStart } = await _readJpegHeader(blob);
+  const exifSeg = segs.find(sg => sg.isExif);
+  let base = null;
+  if (exifSeg) {
+    try { base = piexif.load(_u8ToBin(buf.subarray(exifSeg.start + 4, exifSeg.end))); } catch (_) { base = null; }
+  }
+  const obj = makeExifObj(base);
+  let dump = piexif.dump(obj);
+  if (dump.length + 2 > 0xFFFF) {           // segmento APP1 tem limite de 64 KB
+    obj.thumbnail = null; obj['1st'] = {};
+    dump = piexif.dump(obj);
+    if (dump.length + 2 > 0xFFFF) throw new Error('EXIF grande demais');
+  }
+  const app1 = new Uint8Array(dump.length + 4);
+  app1[0] = 0xFF; app1[1] = 0xE1;
+  app1[2] = ((dump.length + 2) >> 8) & 0xFF; app1[3] = (dump.length + 2) & 0xFF;
+  for (let i = 0; i < dump.length; i++) app1[4 + i] = dump.charCodeAt(i) & 0xFF;
+
+  // Mesma regra do piexif.insert: substitui o primeiro APP1/Exif no lugar,
+  // descarta APP1/Exif repetidos e, sem nenhum, insere logo após o SOI.
+  const parts = [buf.slice(0, 2)];
+  let inserted = false;
+  if (!exifSeg) { parts.push(app1); inserted = true; }
+  segs.forEach(sg => {
+    if (sg.isExif) { if (!inserted) { parts.push(app1); inserted = true; } return; }
+    parts.push(buf.slice(sg.start, sg.end));
+  });
+  parts.push(blob.slice(restStart));
+  return new Blob(parts, { type: 'image/jpeg' });
+}
+
 async function buildJpegWithExif(photo) {
   if (_isJpegFile(photo)) {
     try {
-      const bin = await _fileToBinaryString(photo.file);
-      let base = null;
-      try { base = piexif.load(bin); } catch (_) { base = null; }
-      const exifBytes = piexif.dump(_buildExifObject(photo, base));
-      const withExif = piexif.insert(exifBytes, bin);
-      return _binaryStringToBlob(withExif, 'image/jpeg');
+      return await spliceExifIntoJpeg(photo.file, base => _buildExifObject(photo, base));
     } catch (err) {
-      console.warn('Injeção direta de EXIF falhou, usando canvas:', photo.name, err);
+      console.warn('Gravação rápida de EXIF falhou, tentando o método completo:', photo.name, err);
+      try {
+        const bin = await _fileToBinaryString(photo.file);
+        let base = null;
+        try { base = piexif.load(bin); } catch (_) { base = null; }
+        const withExif = piexif.insert(piexif.dump(_buildExifObject(photo, base)), bin);
+        return _binaryStringToBlob(withExif, 'image/jpeg');
+      } catch (err2) {
+        console.warn('Injeção direta de EXIF falhou, usando canvas:', photo.name, err2);
+      }
     }
   }
   return _rebuildViaCanvas(photo);
+}
+
+// Quantas fotos montar ao mesmo tempo na exportação. Com a gravação
+// rápida cada foto é leve (só o cabeçalho é lido), então 6 é seguro.
+const EXPORT_CONCURRENCY = 6;
+
+async function _buildExportBlob(photo) {
+  try {
+    return await buildJpegWithExif(photo);
+  } catch (buildErr) {
+    console.warn('buildJpegWithExif falhou em', photo.name, buildErr);
+    // Rede de segurança: exporta o original em vez de sumir com a foto.
+    return photo.file instanceof File ? photo.file : await fetch(photo.url).then(r => r.blob());
+  }
 }
 
 window.exportAllSmart = async function() {
@@ -224,35 +332,22 @@ window.exportAllSmart = async function() {
         const folder = await dirHandle.getDirectoryHandle('fotos renomeadas', { create: true });
         const used = new Set();
         let errors = 0;
+        // Nomes definidos antes, na ordem da lista, para o paralelismo não
+        // mudar qual foto recebe o sufixo " (2)".
+        const names = photos.map(p => makeUniqueName(ensureJpgExtension(p.name), used));
+        sub.textContent = `Salvando 0 / ${photos.length}…`;
 
-        for (let i = 0; i < photos.length; i++) {
-          const photo = photos[i];
-          sub.textContent = `Salvando ${i + 1} / ${photos.length} — ${photo.name}`;
-          fill.style.width = ((i + 1) / photos.length * 100) + '%';
-
-          const filename = makeUniqueName(ensureJpgExtension(photo.name), used);
-
-          // Mesma rede de segurança do caminho ZIP (_exportPhotosAsZip): se a
-          // gravação do EXIF falhar, salva o arquivo original em vez de
-          // simplesmente pular a foto -- antes, essa falha (rara, mas
-          // possível com um JPEG corrompido) fazia a foto sumir da pasta
-          // exportada sem nenhum arquivo no lugar dela.
+        await runWithConcurrency(photos, EXPORT_CONCURRENCY, async (photo, i) => {
           let blob;
           try {
-            blob = await buildJpegWithExif(photo);
-          } catch (buildErr) {
-            console.warn('buildJpegWithExif falhou em', photo.name, buildErr);
-            try {
-              blob = photo.file instanceof File ? photo.file : await fetch(photo.url).then(r => r.blob());
-            } catch (e2) {
-              errors++;
-              console.error('Não foi possível salvar', photo.name, e2);
-              continue;
-            }
+            blob = await _buildExportBlob(photo);
+          } catch (e2) {
+            errors++;
+            console.error('Não foi possível salvar', photo.name, e2);
+            return;
           }
-
           try {
-            const fileHandle = await folder.getFileHandle(filename, { create: true });
+            const fileHandle = await folder.getFileHandle(names[i], { create: true });
             const writable   = await fileHandle.createWritable();
             await writable.write(blob);
             await writable.close();
@@ -260,7 +355,10 @@ window.exportAllSmart = async function() {
             errors++;
             console.error('Não foi possível salvar', photo.name, writeErr);
           }
-        }
+        }, (done, total) => {
+          sub.textContent = `Salvando ${done} / ${total}`;
+          fill.style.width = (done / total * 100) + '%';
+        });
 
         fill.style.width = '100%';
         setTimeout(() => {
@@ -294,6 +392,83 @@ function _updateSelectedPhotosBar() {
   btn.style.display = count > 0 ? '' : 'none';
 }
 
+// ─── ZIP "STORE" PRÓPRIO ───────────────────────────────────────────────────
+// O JSZip copiava todas as fotos para a memória e calculava o CRC32 byte a
+// byte -- com 30 fotos (~400 MB) isso dominava o tempo da exportação.
+// Fotos JPEG não se beneficiam de compressão, então o ZIP aqui é montado
+// como um Blob que só *referencia* os arquivos (sem copiá-los) entre os
+// cabeçalhos; o único trabalho é o CRC32, feito com tabela "slicing-by-8".
+const _CRC_T = (() => {
+  const t = new Uint32Array(256 * 8);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  for (let n = 0; n < 256; n++) {
+    let c = t[n];
+    for (let k = 1; k < 8; k++) { c = t[c & 0xFF] ^ (c >>> 8); t[k * 256 + n] = c >>> 0; }
+  }
+  return t;
+})();
+
+function _crc32Update(crc, u8) {
+  const T = _CRC_T;
+  let c = ~crc >>> 0, i = 0;
+  const n8 = u8.length - (u8.length % 8);
+  for (; i < n8; i += 8) {
+    const a = (u8[i] | (u8[i + 1] << 8) | (u8[i + 2] << 16) | (u8[i + 3] << 24)) ^ c;
+    const b = u8[i + 4] | (u8[i + 5] << 8) | (u8[i + 6] << 16) | (u8[i + 7] << 24);
+    c = T[1792 + (a & 0xFF)] ^ T[1536 + ((a >>> 8) & 0xFF)] ^ T[1280 + ((a >>> 16) & 0xFF)] ^ T[1024 + (a >>> 24)] ^
+        T[768 + (b & 0xFF)] ^ T[512 + ((b >>> 8) & 0xFF)] ^ T[256 + ((b >>> 16) & 0xFF)] ^ T[b >>> 24];
+  }
+  for (; i < u8.length; i++) c = T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return ~c >>> 0;
+}
+
+async function _crc32Blob(blob) {
+  const CHUNK = 8 * 1024 * 1024;
+  let crc = 0;
+  for (let off = 0; off < blob.size; off += CHUNK) {
+    crc = _crc32Update(crc, new Uint8Array(await blob.slice(off, off + CHUNK).arrayBuffer()));
+  }
+  return crc;
+}
+
+// entries: [{ name, blob, crc }] -> Blob do arquivo .zip (método STORE, nomes UTF-8)
+function _buildStoreZip(entries) {
+  const enc = new TextEncoder();
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  entries.forEach(e => {
+    const name = enc.encode(e.name);
+    const size = e.blob.size;
+    if (size >= 0xFFFFFFFF || offset >= 0xFFFFFFFF) throw new Error('ZIP maior que 4 GB');
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 10, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true);
+    lh.setUint32(14, e.crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(lh.buffer, name, e.blob);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 10, true);
+    ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, dosTime, true);
+    ch.setUint16(14, dosDate, true); ch.setUint32(16, e.crc, true); ch.setUint32(20, size, true);
+    ch.setUint32(24, size, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(ch.buffer, name);
+    offset += 30 + name.length + size;
+  });
+  const cdSize = central.reduce((n, b) => n + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+
 // Núcleo compartilhado por "exportar tudo" e "baixar selecionadas" -- as
 // duas funções eram cópias quase idênticas, e correções feitas em uma
 // nunca chegavam à outra.
@@ -306,47 +481,26 @@ async function _exportPhotosAsZip(list, folderName, zipName) {
   fill.style.width = '0%';
 
   try {
-    const zip    = new JSZip();
-    const folder = zip.folder(folderName);
     const used   = new Set();
     let errors   = 0;
-
-    for (let i = 0; i < list.length; i++) {
-      const photo = list[i];
-      sub.textContent = `Processando ${i + 1} / ${list.length} — ${photo.name}`;
-      fill.style.width = ((i / list.length) * 85) + '%';
-
-      const filename = makeUniqueName(ensureJpgExtension(photo.name), used);
+    const names  = list.map(p => makeUniqueName(ensureJpgExtension(p.name), used));
+    const entries = new Array(list.length);
+    sub.textContent = `Processando 0 / ${list.length}…`;
+    await runWithConcurrency(list, EXPORT_CONCURRENCY, async (photo, i) => {
       try {
-        folder.file(filename, await buildJpegWithExif(photo));
-      } catch (photoErr) {
-        console.warn('buildJpegWithExif falhou em', photo.name, photoErr);
-        try {
-          const origBlob = photo.file instanceof File
-            ? photo.file
-            : await fetch(photo.url).then(r => r.blob());
-          folder.file(filename, origBlob);
-        } catch (e2) {
-          errors++;
-          console.error('Não foi possível exportar', photo.name, e2);
-        }
+        const blob = await _buildExportBlob(photo);
+        entries[i] = { name: `${folderName}/${names[i]}`, blob, crc: await _crc32Blob(blob) };
+      } catch (e2) {
+        errors++;
+        console.error('Não foi possível exportar', photo.name, e2);
       }
-      // Devolve o controle ao navegador de tempos em tempos para a barra
-      // de progresso realmente animar em lotes grandes.
-      if (i % 5 === 4) await new Promise(r => setTimeout(r, 0));
-    }
-
-    sub.textContent = 'Comprimindo ZIP…';
-    fill.style.width = '92%';
-
-    // Fotos JPEG já são comprimidas: nível 0 (store) gera o mesmo tamanho
-    // final e é muito mais rápido que DEFLATE nível 3.
-    const zipBlob = await zip.generateAsync({
-      type: 'blob',
-      compression: 'STORE'
-    }, meta => {
-      fill.style.width = (92 + meta.percent * 0.08) + '%';
+    }, (done, total) => {
+      sub.textContent = `Processando ${done} / ${total}`;
+      fill.style.width = ((done / total) * 95) + '%';
     });
+
+    sub.textContent = 'Gerando ZIP…';
+    const zipBlob = _buildStoreZip(entries.filter(Boolean));
 
     fill.style.width = '100%';
     setTimeout(() => {

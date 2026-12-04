@@ -18,6 +18,179 @@ const COMPRESS_TARGET_BYTES = 24.5 * 1024 * 1024; // alvo da compactação
 function isOverSizePhoto(p) { return !!(p && p.file && p.file.size > MAX_PHOTO_BYTES); }
 const MIN_PHOTO_MP    = 12;
 
+// ─── MOTOR DE PROCESSAMENTO DE IMAGEM ─────────────────────────────────────
+// Redimensionar e compactar fotos de 12-48 MP é pesado. Antes tudo rodava
+// na tela principal, uma foto por vez (a interface travava e cada foto
+// esperava a anterior). Agora o trabalho vai para Web Workers com
+// OffscreenCanvas -- várias fotos em paralelo, sem travar a página. Nos
+// navegadores sem OffscreenCanvas, o mesmo algoritmo roda na tela
+// principal (mesmo resultado, só sem o paralelismo).
+//
+// _imgJob é escrito uma vez só e reaproveitado nos dois lugares: no worker
+// ele é serializado com .toString(); na tela principal é chamado direto.
+async function _imgJob(file, job, env) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (_) { bmp = await createImageBitmap(file); }
+  const srcW = bmp.width, srcH = bmp.height;
+
+  const render = (w, h, q) => {
+    const c = env.canvas(w, h);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, 0, 0, w, h);
+    return env.encode(c, q);
+  };
+
+  try {
+    if (job.type === 'upscale') {
+      const scale = Math.min(job.targetW / srcW, job.targetH / srcH);
+      const tw = Math.round(srcW * scale), th = Math.round(srcH * scale);
+      // Ampliação em etapas de 2x (melhor qualidade que um salto só).
+      let src = bmp, cw = srcW, ch = srcH;
+      const steps = Math.ceil(Math.log2(Math.max(tw / srcW, th / srcH)));
+      for (let s = 0; s < steps - 1; s++) {
+        cw = Math.min(cw * 2, tw); ch = Math.min(ch * 2, th);
+        const tmp = env.canvas(cw, ch);
+        const tctx = tmp.getContext('2d');
+        tctx.imageSmoothingQuality = 'high';
+        tctx.drawImage(src, 0, 0, cw, ch);
+        src = tmp;
+      }
+      const c = env.canvas(tw, th);
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, tw, th);
+      return { blob: await env.encode(c, job.quality), w: tw, h: th };
+    }
+
+    if (job.type === 'compress') {
+      const target = job.target;
+      // 1) Qualidade máxima que cabe no limite, mantendo o tamanho.
+      //    Tenta 0,92 (resolve a maioria) e depois busca binária entre
+      //    0,45 e 0,92 -- ~4 codificações no lugar de até 7 em sequência.
+      let best = null;          // menor blob encontrado (caso nada caiba)
+      let fit = null;           // melhor qualidade que coube
+      const tryQ = async q => {
+        const b = await render(srcW, srcH, q);
+        if (!best || b.size < best.blob.size) best = { blob: b, w: srcW, h: srcH };
+        return b;
+      };
+      const first = await tryQ(0.92);
+      if (first.size <= target) return { blob: first, w: srcW, h: srcH };
+      let lo = 0.45, hi = 0.92;
+      const atLo = await tryQ(lo);
+      if (atLo.size <= target) {
+        fit = { blob: atLo, w: srcW, h: srcH };
+        for (let i = 0; i < 4; i++) {
+          const mid = (lo + hi) / 2;
+          const b = await tryQ(mid);
+          if (b.size <= target) { fit = { blob: b, w: srcW, h: srcH }; lo = mid; } else { hi = mid; }
+        }
+        return fit;
+      }
+      // 2) Nem a 45% coube: reduz as dimensões (nunca abaixo de minMp),
+      //    a 85% de qualidade, procurando a maior escala que cabe.
+      const minScale = Math.min(1, Math.sqrt((job.minMp * 1e6) / (srcW * srcH)));
+      let sLo = minScale, sHi = 1;
+      const tryS = async sc => {
+        const w = Math.round(srcW * sc), h = Math.round(srcH * sc);
+        const b = await render(w, h, 0.85);
+        if (!best || b.size < best.blob.size) best = { blob: b, w, h };
+        return { blob: b, w, h };
+      };
+      const atMin = await tryS(sLo);
+      if (atMin.blob.size > target) return best;   // nem no piso de MP coube: devolve o menor
+      fit = atMin;
+      for (let i = 0; i < 4; i++) {
+        const mid = (sLo + sHi) / 2;
+        const r = await tryS(mid);
+        if (r.blob.size <= target) { fit = r; sLo = mid; } else { sHi = mid; }
+      }
+      return fit;
+    }
+    throw new Error('Tarefa desconhecida: ' + job.type);
+  } finally {
+    if (bmp.close) bmp.close();
+  }
+}
+
+const _IMG_WORKER_SUPPORTED = typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' &&
+  typeof OffscreenCanvas.prototype.convertToBlob === 'function';
+// Duas fotos ao mesmo tempo: uma foto de 48 MP ocupa ~200 MB decodificada,
+// então mais do que isso arrisca estourar a memória da aba.
+const IMG_JOB_CONCURRENCY = Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1));
+
+let _imgWorkerUrl = null;
+function _imgWorkerSource() {
+  return `${_imgJob.toString()}
+const env = {
+  canvas: (w, h) => new OffscreenCanvas(w, h),
+  encode: (c, q) => c.convertToBlob({ type: 'image/jpeg', quality: q })
+};
+self.onmessage = async e => {
+  const { id, file, job } = e.data;
+  try { const r = await _imgJob(file, job, env); self.postMessage({ id, ok: true, r }); }
+  catch (err) { self.postMessage({ id, ok: false, error: String(err && err.message || err) }); }
+};`;
+}
+
+const _mainEnv = {
+  canvas: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; },
+  encode: (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob falhou')), 'image/jpeg', q))
+};
+
+// Roda uma tarefa num worker novo (encerrado no fim, liberando a memória).
+function runImageJob(file, job) {
+  if (!_IMG_WORKER_SUPPORTED) return _imgJob(file, job, _mainEnv);
+  if (!_imgWorkerUrl) _imgWorkerUrl = URL.createObjectURL(new Blob([_imgWorkerSource()], { type: 'text/javascript' }));
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = new Worker(_imgWorkerUrl); } catch (err) { resolve(_imgJob(file, job, _mainEnv)); return; }
+    w.onmessage = e => {
+      w.terminate();
+      if (e.data.ok) resolve(e.data.r);
+      else {
+        // Worker falhou (ex.: formato que o OffscreenCanvas não decodifica):
+        // tenta de novo na tela principal antes de desistir.
+        console.warn('Worker de imagem falhou, tentando na tela principal:', e.data.error);
+        _imgJob(file, job, _mainEnv).then(resolve, reject);
+      }
+    };
+    w.onerror = ev => {
+      w.terminate();
+      console.warn('Worker de imagem com erro, tentando na tela principal:', ev.message);
+      _imgJob(file, job, _mainEnv).then(resolve, reject);
+    };
+    w.postMessage({ id: 1, file, job });
+  });
+}
+
+// Troca o arquivo de uma foto pelo resultado processado e atualiza a UI.
+async function _applyProcessedPhoto(photo, blob, w, h) {
+  URL.revokeObjectURL(photo.url);
+  photo.url        = URL.createObjectURL(blob);
+  photo.file       = new File([blob], photo.name, { type: 'image/jpeg' });
+  photo.megapixels = (w * h) / 1_000_000;
+  photo.imgWidth   = w;
+  photo.imgHeight  = h;
+  // Limpa as dimensões antigas do EXIF em memória: buildThumbForPhoto
+  // prioriza esses campos e reaplicaria o tamanho antigo por cima.
+  if (photo.exif) {
+    delete photo.exif.ExifImageWidth;
+    delete photo.exif.ExifImageHeight;
+    delete photo.exif.PixelXDimension;
+    delete photo.exif.PixelYDimension;
+    delete photo.exif.ImageWidth;
+    delete photo.exif.ImageHeight;
+  }
+  await buildThumbForPhoto(photo);
+  const m = markers[photo.id];
+  if (m) m.setPopupContent(buildPhotoPopupHtml(photo));
+  if (activeId === photo.id) showDetail(photo);
+}
+
 window.upscaleLowMpPhotos = async function() {
   const TARGET_W = 8064;
   const TARGET_H = 4536;
@@ -31,124 +204,42 @@ window.upscaleLowMpPhotos = async function() {
 
   btn.disabled = true;
   progress.style.display = 'block';
+  bar.style.width = '0%';
+  label.textContent = `0 / ${lowPhotos.length}`;
 
-  for (let i = 0; i < lowPhotos.length; i++) {
-    const photo = lowPhotos[i];
-    label.textContent = `${i + 1} / ${lowPhotos.length} — ${photo.name}`;
-    bar.style.width = ((i / lowPhotos.length) * 100) + '%';
-    pushUndo(photo); // redimensionar é destrutivo e não era registrado no desfazer
-
-    await new Promise(resolve => {
-      const img = new Image();
-      img.onload = function() {
-        const srcW = img.naturalWidth;
-        const srcH = img.naturalHeight;
-
-        // Scale to fit within 8064×4536 preserving aspect ratio
-        const scaleW = TARGET_W / srcW;
-        const scaleH = TARGET_H / srcH;
-        const scale  = Math.min(scaleW, scaleH);
-        const targetW = Math.round(srcW * scale);
-        const targetH = Math.round(srcH * scale);
-
-        const canvas = document.createElement('canvas');
-        canvas.width  = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-
-        // Use multi-step scaling for better quality when upscaling a lot
-        let curW = srcW, curH = srcH;
-        const steps = Math.ceil(Math.log2(Math.max(targetW / srcW, targetH / srcH)));
-        let offscreen = document.createElement('canvas');
-        offscreen.width = srcW; offscreen.height = srcH;
-        offscreen.getContext('2d').drawImage(img, 0, 0);
-
-        for (let s = 0; s < steps - 1; s++) {
-          curW = Math.min(curW * 2, targetW);
-          curH = Math.min(curH * 2, targetH);
-          const tmp = document.createElement('canvas');
-          tmp.width = curW; tmp.height = curH;
-          tmp.getContext('2d').drawImage(offscreen, 0, 0, curW, curH);
-          offscreen = tmp;
-        }
-
-        ctx.drawImage(offscreen, 0, 0, targetW, targetH);
-
-        canvas.toBlob(blob => {
-          if (!blob) { resolve(); return; }
-          // Replace photo url and file
-          URL.revokeObjectURL(photo.url);
-          const newUrl  = URL.createObjectURL(blob);
-          const newFile = new File([blob], photo.name, { type: 'image/jpeg' });
-          photo.url         = newUrl;
-          photo.file        = newFile;
-          photo.megapixels  = (targetW * targetH) / 1_000_000;
-          photo.imgWidth    = targetW;
-          photo.imgHeight   = targetH;
-
-          // buildThumbForPhoto (chamado logo abaixo) prioriza as dimensões
-          // gravadas no EXIF quando existem -- sem isso, ele lia as
-          // dimensões ANTIGAS ainda no EXIF em memória e sobrescrevia
-          // megapixels/imgWidth/imgHeight de volta para o valor baixo, e o
-          // círculo do lado da foto nunca ficava verde depois do
-          // redimensionamento. Limpa os campos de dimensão do EXIF para
-          // forçar a remedição a partir do arquivo já redimensionado.
-          if (photo.exif) {
-            delete photo.exif.ExifImageWidth;
-            delete photo.exif.ExifImageHeight;
-            delete photo.exif.PixelXDimension;
-            delete photo.exif.PixelYDimension;
-            delete photo.exif.ImageWidth;
-            delete photo.exif.ImageHeight;
-          }
-
-          // Regera a miniatura a partir da imagem nova: antes o painel e o
-          // marcador continuavam mostrando a miniatura da versão antiga.
-          buildThumbForPhoto(photo).finally(() => {
-            const m = markers[photo.id];
-            if (m) m.setPopupContent(buildPhotoPopupHtml(photo));
-            if (activeId === photo.id) showDetail(photo);
-            resolve();
-          });
-        }, 'image/jpeg', 0.95);
-      };
-      img.onerror = resolve;
-      img.src = photo.url;
-    });
-  }
+  await runWithConcurrency(lowPhotos, IMG_JOB_CONCURRENCY, async photo => {
+    pushUndo(photo); // redimensionar é destrutivo
+    const original = photo.file;
+    const r = await runImageJob(original, { type: 'upscale', targetW: TARGET_W, targetH: TARGET_H, quality: 0.95 });
+    const blob = await _carryOverExif(original, r.blob, r.w, r.h);
+    await _applyProcessedPhoto(photo, blob, r.w, r.h);
+  }, (done, total) => {
+    bar.style.width = (done / total * 100) + '%';
+    label.textContent = `${done} / ${total}`;
+  });
 
   bar.style.width = '100%';
   label.textContent = `✓ ${lowPhotos.length} foto(s) redimensionada(s)`;
   btn.disabled = false;
 
-  // Refresh the combined issues popup — updates counts, or auto-closes
-  // if this was the last remaining issue.
+  // Atualiza o aviso combinado (ou fecha, se era o último problema).
   setTimeout(() => {
     progress.style.display = 'none';
     checkPhotoIssues();
   }, 900);
 };
 
-// Copia os metadados EXIF do arquivo original para o JPEG recompactado.
-// canvas.toBlob gera um JPEG "limpo", sem EXIF -- antes, a foto compactada
-// perdia câmera, data, GPS original etc. até a exportação (que só regrava
-// alguns campos). A imagem desenhada no canvas já sai com a orientação
+// Copia os metadados EXIF do arquivo original para o JPEG gerado no
+// canvas (que sai "limpo", sem EXIF). A imagem já sai com a orientação
 // aplicada, então Orientation vira 1 e as dimensões são atualizadas.
+// Usa a gravação rápida (06-export.js): só os cabeçalhos são lidos.
 async function _carryOverExif(originalFile, newBlob, w, h) {
   if (typeof piexif === 'undefined') return newBlob;
   try {
-    const toBin = blob => new Promise((res, rej) => {
-      const fr = new FileReader();
-      fr.onload = () => res(fr.result);
-      fr.onerror = () => rej(fr.error);
-      fr.readAsBinaryString(blob);
-    });
-    const origBin = await toBin(originalFile);
-    let exifObj;
-    try { exifObj = piexif.load(origBin); } catch (_) { return newBlob; }
+    const exifObj = await readExifObjFast(originalFile);
     if (!exifObj) return newBlob;
     // A miniatura embutida do original já não confere com a imagem nova.
-    delete exifObj.thumbnail;
+    exifObj.thumbnail = null;
     exifObj['1st'] = {};
     if (exifObj['0th']) {
       exifObj['0th'][piexif.ImageIFD.Orientation] = 1;
@@ -159,22 +250,17 @@ async function _carryOverExif(originalFile, newBlob, w, h) {
       exifObj['Exif'][piexif.ExifIFD.PixelXDimension] = w;
       exifObj['Exif'][piexif.ExifIFD.PixelYDimension] = h;
     }
-    const newBin = await toBin(newBlob);
-    const merged = piexif.insert(piexif.dump(exifObj), newBin);
-    const bytes = new Uint8Array(merged.length);
-    for (let i = 0; i < merged.length; i++) bytes[i] = merged.charCodeAt(i) & 0xff;
-    return new Blob([bytes], { type: 'image/jpeg' });
+    return await spliceExifIntoJpeg(newBlob, () => exifObj);
   } catch (err) {
-    console.warn('Não foi possível copiar o EXIF para a foto compactada:', err);
+    console.warn('Não foi possível copiar o EXIF para a foto processada:', err);
     return newBlob;
   }
 }
 
-// Shrink photos ABOVE MAX_PHOTO_BYTES (25MB) down under that limit without
-// visibly distorting them (aspect ratio is always preserved) and without
-// ever dropping below MIN_PHOTO_MP (12MP). Tries reducing JPEG quality
-// first — usually enough on its own — and only reduces dimensions if
-// quality reduction alone isn't sufficient, stopping at the 12MP floor.
+// Reduz fotos ACIMA de MAX_PHOTO_BYTES (25MB) para caber no limite sem
+// distorcer (proporção sempre mantida) e sem nunca ficar abaixo de
+// MIN_PHOTO_MP (12MP). Primeiro reduz só a qualidade -- quase sempre
+// basta -- e só reduz as dimensões se for preciso, parando no piso de 12MP.
 window.compressOverSizePhotos = async function() {
   const overPhotos = photos.filter(isOverSizePhoto);
   if (!overPhotos.length) return;
@@ -186,104 +272,21 @@ window.compressOverSizePhotos = async function() {
 
   btn.disabled = true;
   progress.style.display = 'block';
+  bar.style.width = '0%';
+  label.textContent = `0 / ${overPhotos.length}`;
 
-  // Try a JPEG quality at the given (possibly downscaled) dimensions and
-  // return the resulting blob.
-  function renderAt(img, w, h, quality) {
-    return new Promise(resolve => {
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      canvas.toBlob(blob => resolve(blob), 'image/jpeg', quality);
-    });
-  }
-
-  for (let i = 0; i < overPhotos.length; i++) {
-    const photo = overPhotos[i];
-    label.textContent = `${i + 1} / ${overPhotos.length} — ${photo.name}`;
-    bar.style.width = ((i / overPhotos.length) * 100) + '%';
+  await runWithConcurrency(overPhotos, IMG_JOB_CONCURRENCY, async photo => {
     pushUndo(photo);
-
-    await new Promise(resolve => {
-      const img = new Image();
-      img.onload = async () => {
-        const srcW = img.naturalWidth;
-        const srcH = img.naturalHeight;
-
-        // Never shrink dimensions below what's needed to stay at/above
-        // the 12MP floor.
-        const minScale = Math.min(1, Math.sqrt((MIN_PHOTO_MP * 1_000_000) / (srcW * srcH)));
-
-        let bestBlob = null;
-        let bestW = srcW, bestH = srcH;
-
-        // 1) Primeiro tenta só reduzir a qualidade, mantendo o tamanho.
-        //    As qualidades vão da maior para a menor e o laço para na
-        //        PRIMEIRA que couber no limite -- assim sobra a melhor
-        //    qualidade possível, e não a menor imagem possível (a versão
-        //    anterior continuava trocando pelo blob menor mesmo depois de
-        //    já ter um que cabia).
-        const qualitySteps = [0.92, 0.88, 0.82, 0.75, 0.65, 0.55, 0.45];
-        for (const q of qualitySteps) {
-          const blob = await renderAt(img, srcW, srcH, q);
-          if (!blob) continue;
-          if (blob.size <= COMPRESS_TARGET_BYTES) { bestBlob = blob; bestW = srcW; bestH = srcH; break; }
-          if (!bestBlob || blob.size < bestBlob.size) { bestBlob = blob; bestW = srcW; bestH = srcH; }
-        }
-
-        // 2) If still over budget, progressively downscale (never below
-        // the 12MP floor), retrying a mid-range quality at each step.
-        if (!bestBlob || bestBlob.size > COMPRESS_TARGET_BYTES) {
-          let scale = 0.9;
-          while (scale >= minScale) {
-            const w = Math.round(srcW * scale);
-            const h = Math.round(srcH * scale);
-            const blob = await renderAt(img, w, h, 0.85);
-            if (blob && (!bestBlob || blob.size < bestBlob.size)) { bestBlob = blob; bestW = w; bestH = h; }
-            if (blob && blob.size <= COMPRESS_TARGET_BYTES) break;
-            if (scale <= minScale) break;
-            scale = Math.max(minScale, scale - 0.1);
-          }
-        }
-
-        if (!bestBlob) { resolve(); return; }
-
-        // Mantém os metadados originais (câmera, data, GPS...) na foto nova.
-        const originalFile = photo.file;
-        bestBlob = await _carryOverExif(originalFile, bestBlob, bestW, bestH);
-
-        URL.revokeObjectURL(photo.url);
-        const newUrl  = URL.createObjectURL(bestBlob);
-        const newFile = new File([bestBlob], photo.name, { type: 'image/jpeg' });
-        photo.url        = newUrl;
-        photo.file       = newFile;
-        photo.megapixels = (bestW * bestH) / 1_000_000;
-        photo.imgWidth   = bestW;
-        photo.imgHeight  = bestH;
-
-        // Mesmo motivo do upscaleLowMpPhotos: limpa as dimensões antigas do
-        // EXIF para que buildThumbForPhoto remeça a partir do arquivo já
-        // compactado, em vez de reaplicar as dimensões antigas por cima.
-        if (photo.exif) {
-          delete photo.exif.ExifImageWidth;
-          delete photo.exif.ExifImageHeight;
-          delete photo.exif.PixelXDimension;
-          delete photo.exif.PixelYDimension;
-          delete photo.exif.ImageWidth;
-          delete photo.exif.ImageHeight;
-        }
-
-        buildThumbForPhoto(photo).finally(() => {
-          const m = markers[photo.id];
-          if (m) m.setPopupContent(buildPhotoPopupHtml(photo));
-          if (activeId === photo.id) showDetail(photo);
-          resolve();
-        });
-      };
-      img.onerror = resolve;
-      img.src = photo.url;
-    });
-  }
+    const original = photo.file;
+    const r = await runImageJob(original, { type: 'compress', target: COMPRESS_TARGET_BYTES, minMp: MIN_PHOTO_MP });
+    if (!r || !r.blob) return;
+    // Mantém os metadados originais (câmera, data, GPS...) na foto nova.
+    const blob = await _carryOverExif(original, r.blob, r.w, r.h);
+    await _applyProcessedPhoto(photo, blob, r.w, r.h);
+  }, (done, total) => {
+    bar.style.width = (done / total * 100) + '%';
+    label.textContent = `${done} / ${total}`;
+  });
 
   bar.style.width = '100%';
   label.textContent = `✓ ${overPhotos.length} foto(s) compactada(s)`;

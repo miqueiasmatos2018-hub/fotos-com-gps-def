@@ -12,6 +12,10 @@ window.switchTab = function(tab) {
   if (tab !== 'pontos' && typeof _pontoPickingHandler !== 'undefined' && _pontoPickingHandler) {
     window.togglePontoPicking();
   }
+  // Fecha o "Criar OAE" (e a prévia no mapa) ao sair da aba Pontos.
+  if (tab !== 'pontos' && typeof window.cancelOaePicking === 'function') {
+    window.cancelOaePicking();
+  }
   // Cancel route picking if switching away from rotas tab
   if (tab !== 'rotas' && typeof _routePickingKey !== 'undefined' && _routePickingKey) {
     window.toggleRoutePicking(_routePickingKey);

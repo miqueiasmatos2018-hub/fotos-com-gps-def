@@ -41,7 +41,10 @@
   function _syncHeaderHeight() {
     const header = document.querySelector('header');
     if (header) {
-      document.documentElement.style.setProperty('--header-h', header.offsetHeight + 'px');
+      // Com as abas na lateral o header vira um trilho vertical à esquerda:
+      // nada fica "abaixo" dele, então as abas de tela cheia começam no topo.
+      const side = document.documentElement.dataset.nav === 'side' && window.innerWidth > 760;
+      document.documentElement.style.setProperty('--header-h', side ? '0px' : header.offsetHeight + 'px');
     }
   }
   _syncHeaderHeight();

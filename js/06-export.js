@@ -266,7 +266,12 @@ async function spliceExifIntoJpeg(blob, makeExifObj) {
     if (sg.isExif) { if (!inserted) { parts.push(app1); inserted = true; } return; }
     parts.push(buf.slice(sg.start, sg.end));
   });
-  parts.push(blob.slice(restStart));
+  // O restante da imagem é lido para a memória AGORA, antes de qualquer
+  // gravação: (1) se o arquivo original sumiu ou mudou no disco, o erro
+  // aparece aqui, com mensagem clara, e não no meio da gravação; (2) dá
+  // para salvar na mesma pasta de onde as fotos foram carregadas sem ler
+  // um arquivo que está sendo substituído.
+  parts.push(new Uint8Array(await blob.slice(restStart).arrayBuffer()));
   return new Blob(parts, { type: 'image/jpeg' });
 }
 
@@ -275,6 +280,7 @@ async function buildJpegWithExif(photo) {
     try {
       return await spliceExifIntoJpeg(photo.file, base => _buildExifObject(photo, base));
     } catch (err) {
+      if (_isSourceGoneError(err)) throw err;
       console.warn('Gravação rápida de EXIF falhou, tentando o método completo:', photo.name, err);
       try {
         const bin = await _fileToBinaryString(photo.file);
@@ -294,13 +300,30 @@ async function buildJpegWithExif(photo) {
 // rápida cada foto é leve (só o cabeçalho é lido), então 6 é seguro.
 const EXPORT_CONCURRENCY = 6;
 
+// O navegador guarda só uma referência ao arquivo escolhido: se ele for
+// movido, renomeado, apagado ou alterado no disco depois de carregado (ou
+// estiver só na nuvem, ex. OneDrive "sob demanda"), a leitura falha com
+// NotFoundError / NotReadableError.
+function _isSourceGoneError(err) {
+  return !!err && (err.name === 'NotFoundError' || err.name === 'NotReadableError');
+}
+
 async function _buildExportBlob(photo) {
   try {
     return await buildJpegWithExif(photo);
   } catch (buildErr) {
+    if (_isSourceGoneError(buildErr)) { buildErr.sourceGone = true; throw buildErr; }
     console.warn('buildJpegWithExif falhou em', photo.name, buildErr);
     // Rede de segurança: exporta o original em vez de sumir com a foto.
     return photo.file instanceof File ? photo.file : await fetch(photo.url).then(r => r.blob());
+  }
+}
+
+function _exportErrorsToast(total, errors, gone) {
+  if (gone) {
+    showToast(`⚠ ${gone} foto(s) não puderam ser lidas: os arquivos originais foram movidos, renomeados ou alterados depois de carregados. Carregue essas fotos de novo e exporte outra vez.`);
+  } else if (errors) {
+    showToast(`✓ ${total - errors} fotos salvas (${errors} com erro)`);
   }
 }
 
@@ -331,7 +354,7 @@ window.exportAllSmart = async function() {
       try {
         const folder = await dirHandle.getDirectoryHandle('fotos renomeadas', { create: true });
         const used = new Set();
-        let errors = 0;
+        let errors = 0, gone = 0;
         // Nomes definidos antes, na ordem da lista, para o paralelismo não
         // mudar qual foto recebe o sufixo " (2)".
         const names = photos.map(p => makeUniqueName(ensureJpgExtension(p.name), used));
@@ -343,7 +366,8 @@ window.exportAllSmart = async function() {
             blob = await _buildExportBlob(photo);
           } catch (e2) {
             errors++;
-            console.error('Não foi possível salvar', photo.name, e2);
+            if (e2 && e2.sourceGone) gone++;
+            console.error('Não foi possível ler o arquivo original de', photo.name, e2);
             return;
           }
           try {
@@ -364,9 +388,8 @@ window.exportAllSmart = async function() {
         setTimeout(() => {
           overlay.classList.remove('show');
           fill.style.width = '0%';
-          showToast(errors
-            ? `✓ ${photos.length - errors} fotos salvas (${errors} com erro)`
-            : `✓ <span class="accent">${photos.length} fotos</span> salvas na pasta!`);
+          if (errors) _exportErrorsToast(photos.length, errors, gone);
+          else showToast(`✓ <span class="accent">${photos.length} fotos</span> salvas na pasta!`);
         }, 300);
         return;
       } catch (e) {
@@ -483,6 +506,7 @@ async function _exportPhotosAsZip(list, folderName, zipName) {
   try {
     const used   = new Set();
     let errors   = 0;
+    let gone     = 0;
     const names  = list.map(p => makeUniqueName(ensureJpgExtension(p.name), used));
     const entries = new Array(list.length);
     sub.textContent = `Processando 0 / ${list.length}…`;
@@ -492,6 +516,7 @@ async function _exportPhotosAsZip(list, folderName, zipName) {
         entries[i] = { name: `${folderName}/${names[i]}`, blob, crc: await _crc32Blob(blob) };
       } catch (e2) {
         errors++;
+        if (e2 && (e2.sourceGone || _isSourceGoneError(e2))) gone++;
         console.error('Não foi possível exportar', photo.name, e2);
       }
     }, (done, total) => {
@@ -507,7 +532,8 @@ async function _exportPhotosAsZip(list, folderName, zipName) {
       overlay.classList.remove('show');
       fill.style.width = '0%';
       triggerDownload(zipBlob, zipName);
-      showToast(errors > 0
+      if (gone) _exportErrorsToast(list.length, errors, gone);
+      else showToast(errors > 0
         ? `Baixadas ${list.length - errors} fotos (${errors} com erro)`
         : `Baixadas <span class="accent">${list.length} fotos</span> em ${escapeHtml(zipName)}`);
     }, 300);

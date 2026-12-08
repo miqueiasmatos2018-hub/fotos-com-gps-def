@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"/>
 <link rel="stylesheet" href="styles.css?v=50">
-<link rel="stylesheet" href="theme.css?v=50">
+<link rel="stylesheet" href="theme.css?v=53">
 <script src="js/00-ui-prefs.js?v=50"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
@@ -78,6 +78,7 @@
       <button class="top-tab-btn" id="tabElementos" onclick="switchTab('elementos')" title="Elementos"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="8" height="6" rx="1"/><rect x="13" y="14" width="8" height="6" rx="1"/></svg><span class="top-tab-label">Elementos</span></button>
     </div>
     <div class="tab-group"><span class="tab-group-label">Gestão</span>
+      <button class="top-tab-btn" id="tabIdentificacao" onclick="switchTab('identificacao')" title="Identificação"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14 10h4M14 13h4"/></svg><span class="top-tab-label">Identificação</span></button>
       <button class="top-tab-btn" id="tabNomes" onclick="switchTab('nomes')" title="Nomes"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg><span class="top-tab-label">Nomes</span></button>
       <button class="top-tab-btn" id="tabInspecoes" onclick="switchTab('inspecoes')" title="Inspeções"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.9.7 3 2.4 3.5 5.2"/></svg><span class="top-tab-label">Inspeções</span></button>
       <button class="top-tab-btn" id="tabConferencia" onclick="switchTab('conferencia')" title="Conferência"><svg class="top-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 12 2 2 4-4"/></svg><span class="top-tab-label">Conferência</span></button>
@@ -331,7 +332,7 @@
         <button class="btn-add-ponto btn-ponto-ghost" id="btnExportPontosKml" onclick="exportPontosKml()" title="Baixar os pontos criados em KML">Exportar KML</button>
       </div>
 
-      <form class="oae-builder" id="oaeBuilder" hidden onsubmit="event.preventDefault(); addOaePoints();">
+      <form class="oae-builder" id="oaeBuilder" hidden novalidate onsubmit="event.preventDefault(); addOaePoints();">
         <div class="oae-builder-head">
           <strong>Nova OAE</strong>
           <button type="button" class="oae-close" onclick="closeOaeBuilder()" aria-label="Fechar">✕</button>
@@ -340,10 +341,13 @@
         <label class="oae-field oae-field-wide">Código / nome da OAE
           <input type="text" id="oaeNome" placeholder="ex.: 030324 (opcional)" autocomplete="off" spellcheck="false">
         </label>
+        <label class="oae-field oae-field-wide">Vãos (m) — opcional, gera os pontos de apoio
+          <input type="text" id="oaeVaos" placeholder="ex.: 2,26; 13,86; 17,75; 13,95; 2,16" autocomplete="off" spellcheck="false">
+        </label>
         <div class="oae-grid">
-          <label class="oae-field">Comprimento (m)<input type="number" id="oaeComprimento" value="40" min="0.1" step="0.01" inputmode="decimal"></label>
-          <label class="oae-field">Largura (m)<input type="number" id="oaeLargura" value="12" min="0.1" step="0.01" inputmode="decimal"></label>
-          <label class="oae-field">Esconsidade (°)<input type="number" id="oaeEsconsidade" value="0" min="-75" max="75" step="0.1" inputmode="decimal"></label>
+          <label class="oae-field">Comprimento (m)<input type="number" id="oaeComprimento" value="40" min="0.1" step="any" inputmode="decimal"></label>
+          <label class="oae-field">Largura (m)<input type="number" id="oaeLargura" value="12" min="0.1" step="any" inputmode="decimal"></label>
+          <label class="oae-field">Esconsidade (°)<input type="number" id="oaeEsconsidade" value="0" min="-75" max="75" step="any" inputmode="decimal"></label>
         </div>
         <label class="oae-field oae-field-wide">Sentido do eixo
           <select id="oaeEixoModo">
@@ -352,15 +356,41 @@
           </select>
         </label>
         <label class="oae-field oae-field-wide" id="oaeAzimuteRow" hidden>Azimute do eixo (°, a partir do norte)
-          <input type="number" id="oaeAzimute" value="0" min="0" max="360" step="0.5" inputmode="decimal">
+          <input type="number" id="oaeAzimute" value="0" min="0" max="360" step="any" inputmode="decimal">
         </label>
         <label class="oae-check"><input type="checkbox" id="oaeInverter"> Inverter sentido (km decrescente)</label>
+        <label class="oae-check" title="Altitude do terreno (MDE Copernicus 90 m, via Open-Meteo) nas duas cabeceiras + ondulação geoidal EGM96">
+          <input type="checkbox" id="oaeAltAuto" checked> Preencher altitudes pelo mapa (aproximado)
+        </label>
+        <p class="oae-status" id="oaeAltStatus"></p>
+        <div class="oae-grid">
+          <label class="oae-field">H_GEO no LE início (m)<input type="number" id="oaeHGeo" step="any" inputmode="decimal" placeholder="opcional"></label>
+          <label class="oae-field">Inclinação (%)<input type="number" id="oaeInclinacao" value="0" step="any" inputmode="decimal"></label>
+          <label class="oae-field">OND_GEO (m)<input type="number" id="oaeOndGeo" step="any" inputmode="decimal" placeholder="opcional"></label>
+        </div>
+        <details class="oae-gnss">
+          <summary>Dados GNSS provisórios</summary>
+          <p class="oae-status">Preenchimento padrão (média do levantamento modelo). Substitua pelos valores reais na hora de exportar.</p>
+          <div class="oae-grid">
+            <label class="oae-field">PrecL<input type="number" id="oaePrecL" value="0.011" step="any" inputmode="decimal"></label>
+            <label class="oae-field">PrecN<input type="number" id="oaePrecN" value="0.011" step="any" inputmode="decimal"></label>
+            <label class="oae-field">PrecVt<input type="number" id="oaePrecVt" value="0.051" step="any" inputmode="decimal"></label>
+            <label class="oae-field">PDOP<input type="number" id="oaePdop" value="1" step="any" inputmode="decimal"></label>
+            <label class="oae-field">Satélites<input type="number" id="oaeSate" value="29" step="any" inputmode="numeric"></label>
+            <label class="oae-field">PRECHOR = H_GEO −<input type="number" id="oaePrechorOff" value="0.016" step="any" inputmode="decimal"></label>
+          </div>
+        </details>
         <label class="oae-check"><input type="checkbox" id="oaeEnviarDados" checked> Calcular também na aba Dados</label>
         <div class="oae-actions">
           <button type="submit" class="btn-export" id="oaeBtnAdd" disabled>Adicionar pontos</button>
           <button type="button" class="btn-export-single" onclick="closeOaeBuilder()">Cancelar</button>
         </div>
       </form>
+
+      <div class="oae-list" id="oaeList" hidden>
+        <div class="oae-list-title">OAEs criadas</div>
+        <div id="oaeListItems"></div>
+      </div>
 
       <div class="pontos-empty" id="pontosEmpty">
         <div style="font-size:14px;font-weight:600;color:var(--text);margin-top:8px;">Nenhum ponto criado</div>
@@ -627,6 +657,25 @@
           <div class="nomes-big">Nenhum nome gerado ainda</div>
           clique em um dos pontos do diagrama acima
         </div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tabContentIdentificacao">
+      <div class="ident-head">
+        <strong>Identificação de OAEs</strong>
+        <p>Cole o bloco do Excel (com ou sem cabeçalho). Do bloco são usados código, identificação, via, UF, latitude e longitude; ul, município, km e versão do SNV vêm do site.</p>
+      </div>
+      <div class="ident-paste">
+        <textarea id="identPaste" rows="3" placeholder="Clique aqui e cole (Ctrl+V) as linhas copiadas do Excel" spellcheck="false" aria-label="Bloco colado do Excel"></textarea>
+        <div class="ident-actions">
+          <button type="button" class="btn-add-ponto" onclick="identProcessPaste()">Processar</button>
+          <button type="button" class="btn-add-ponto btn-ponto-ghost" onclick="identClear()">Limpar</button>
+        </div>
+      </div>
+      <div class="ident-summary" id="identSummary" role="status"></div>
+      <div class="ident-list" id="identList"></div>
+      <div class="export-bar ident-export" id="identExportBar" hidden>
+        <button class="btn-export" onclick="identExportXlsx()">Exportar Excel</button>
       </div>
     </div>
 
@@ -996,15 +1045,15 @@
 <script src="js/06-export.js?v=50" defer></script>
 <script src="js/07-map-ui.js?v=50" defer></script>
 <script src="js/08-kml.js?v=50" defer></script>
-<script src="js/09-tabs-bulk.js?v=50" defer></script>
+<script src="js/09-tabs-bulk.js?v=53" defer></script>
 <script src="js/10-interactions.js?v=50" defer></script>
 <script src="js/11-photo-fixes.js?v=50" defer></script>
-<script src="js/12-search-pontos.js?v=50" defer></script>
+<script src="js/12-search-pontos.js?v=51" defer></script>
 <script src="js/13-sorting.js?v=50" defer></script>
 <script src="js/14-tools.js?v=50" defer></script>
 <script src="js/15-routes.js?v=50" defer></script>
-<script src="js/25-snv-local.js?v=50" defer></script>
-<script src="js/16-medidas.js?v=50" defer></script>
+<script src="js/25-snv-local.js?v=53" defer></script>
+<script src="js/16-medidas.js?v=51" defer></script>
 <script src="js/17-elementos.js?v=50" defer></script>
 <script src="js/18-nomes.js?v=50" defer></script>
 <script src="js/19-boot.js?v=50" defer></script>
@@ -1013,6 +1062,9 @@
 <script src="js/22-gpx.js?v=50" defer></script>
 <script src="js/23-inspecoes.js?v=50" defer></script>
 <script src="js/24-conferencia.js?v=50" defer></script>
-<script src="js/26-oae-builder.js?v=50" defer></script>
+<script src="js/28-geoide-egm96.js?v=52" defer></script>
+<script src="js/27-oae-export.js?v=51" defer></script>
+<script src="js/26-oae-builder.js?v=52" defer></script>
+<script src="js/29-identificacao.js?v=53" defer></script>
 </body>
 </html>

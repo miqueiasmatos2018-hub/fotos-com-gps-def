@@ -202,11 +202,13 @@ function snvNearestCidade(lat, lng) {
 // 101UAL20). Fica com o registro da BR do primeiro resultado e, dentro
 // dela, prefere o Eixo Principal -- a rota sem sufixo numérico. Se só
 // houver rota com sufixo, usa ela mesmo.
-function pickDnitRecord(data) {
+function pickDnitRecord(data, preferBr) {
   const recs = (Array.isArray(data) ? data : [data]).filter(r => r && typeof r === 'object');
   if (recs.length <= 1) return recs[0] || null;
-  const brOf = r => String(r.br ?? r.BR ?? r.Br ?? '').replace(/\D/g, '');
-  const br0 = brOf(recs[0]);
+  const brOf = r => String(parseInt(String(r.br ?? r.BR ?? r.Br ?? '').replace(/\D/g, ''), 10));
+  // preferBr: BR já conhecida (ex.: coluna Via da aba Identificação).
+  const want = preferBr != null ? String(parseInt(String(preferBr).replace(/\D/g, ''), 10)) : null;
+  const br0 = want && recs.some(r => brOf(r) === want) ? want : brOf(recs[0]);
   const same = recs.filter(r => brOf(r) === br0);
   const isMain = r => {
     const tipo = r.sg_tp_trecho ?? r.SG_TP_TRECHO ?? r.tipo_trecho;

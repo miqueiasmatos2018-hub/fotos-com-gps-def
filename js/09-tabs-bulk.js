@@ -43,6 +43,9 @@ window.switchTab = function(tab) {
     _setGpxLayerVisible(tab === 'gpx');
   }
   // Same idea for the Inspeções teams/routes preview.
+  if (typeof window.identSetActive === 'function') {
+    window.identSetActive(tab === 'identificacao');
+  }
   if (typeof _setInspLayerVisible === 'function') {
     _setInspLayerVisible(tab === 'inspecoes');
   }
@@ -51,7 +54,7 @@ window.switchTab = function(tab) {
   // higher z-index than the overlay would otherwise poke through on top
   // of it -- this class lets CSS hide them specifically for these tabs.
   document.body.classList.toggle('fullscreen-tab-active', tab === 'elementos' || tab === 'nomes' || tab === 'conferencia');
-  ['photos','pontos','rotas','medidas','elementos','nomes','gpx','inspecoes','conferencia'].forEach(t => {
+  ['photos','pontos','rotas','medidas','elementos','nomes','gpx','inspecoes','conferencia','identificacao'].forEach(t => {
     const btn = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
     const content = document.getElementById('tabContent' + t.charAt(0).toUpperCase() + t.slice(1));
     if (btn)     btn.classList.toggle('active',     t === tab);

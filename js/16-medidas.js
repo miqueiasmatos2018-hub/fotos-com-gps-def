@@ -429,6 +429,8 @@ async function _startMedidasLdInicioLookups(s) {
 // do INCRA ("P.A. Truaru") que o OSM marca como place=village.
 const CIDADE_NAME_EXCLUDE_RE = /^p\.?\s*a\.?\s/i;
 
+function _cidadeCaps(nome) { return String(nome).toLocaleUpperCase('pt-BR'); }
+
 // Cidade Antes / Depois a partir da base local (sedes municipais +
 // capitais projetadas sobre o Eixo Principal da BR -- ver 25-snv-local.js).
 // Antes = sede mais próxima no sentido de km decrescente; Depois = km
@@ -448,8 +450,9 @@ async function _startMedidasCidadesLookup(s) {
       s.cidadeAntes = s.cidadeDepois = 'não encontrada';
     } else {
       const { antes, depois } = snvCidadesAntesDepois(loc.seg.br, loc.ref.uf, loc.ref.km);
-      if (!s._cidadeManual || !s._cidadeManual.cidadeAntes) s.cidadeAntes = antes || 'não encontrada';
-      if (!s._cidadeManual || !s._cidadeManual.cidadeDepois) s.cidadeDepois = depois || 'não encontrada';
+      // Nome da cidade sempre em caixa alta (padrão do cadastro), com acentos.
+      if (!s._cidadeManual || !s._cidadeManual.cidadeAntes) s.cidadeAntes = antes ? _cidadeCaps(antes) : 'não encontrada';
+      if (!s._cidadeManual || !s._cidadeManual.cidadeDepois) s.cidadeDepois = depois ? _cidadeCaps(depois) : 'não encontrada';
     }
   } catch (err) {
     console.error('Cidade Antes/Depois lookup failed:', err);
@@ -699,7 +702,8 @@ function _startMedidasCidadePicking(key, field) {
     _renderMedidasList();
     try {
       await loadSnvBase();
-      s[field] = snvNearestCidade(lat, lng) || 'não encontrada';
+      const nome = snvNearestCidade(lat, lng);
+      s[field] = nome ? _cidadeCaps(nome) : 'não encontrada';
       s._cidadeManual = Object.assign(s._cidadeManual || {}, { [field]: true });
     } catch (err) {
       console.error(`${label} (seleção manual no mapa) falhou:`, err);
